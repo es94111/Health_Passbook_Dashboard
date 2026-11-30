@@ -131,6 +131,24 @@ describe('buildEvidenceDigest — discharge excerpts', () => {
     expect(digest.dischargeExcerpts[0].truncated).toBe(false)
   })
 
+  it('preserves word boundaries between adjacent narrative spans', () => {
+    const narrative = '<div><span>Metformin</span><span>500 mg</span></div>'
+    const data = makeData({
+      documentReferences: [{
+        id: 'd1',
+        type: { coding: [{ code: '18842-5' }] },
+        content: [{ attachment: { contentType: 'text/html', data: b64(narrative) } }],
+      }],
+      compositions: [{
+        id: 'c1',
+        section: [{ text: { div: narrative } }],
+      }],
+    })
+
+    expect(buildEvidenceDigest(data).dischargeExcerpts.map(({ text }) => text))
+      .toEqual(['Metformin 500 mg', 'Metformin 500 mg'])
+  })
+
   it('head/tail truncates an over-long narrative', () => {
     const long = 'HEAD_' + 'x'.repeat(500) + '_TAIL'
     const data = makeData({

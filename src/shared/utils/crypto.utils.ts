@@ -1,11 +1,10 @@
-// Crypto Utilities - API Key Storage Obfuscation
-//
-// Honest threat model: the PBKDF2 password lives in localStorage next to the
-// ciphertext, so this protects ONLY against casual disk/backup inspection and
-// shoulder-surfing of devtools Storage panels. It is NOT a security boundary —
-// any XSS or local user who can run JS can decrypt. Defense against XSS is the
-// app's sanitization layer; defense on shared workstations is sessionStorage
-// mode (default for new users) + clearing keys on logout.
+// Encrypt API credentials with a nonextractable, origin-local WebCrypto key.
+// Executing same-origin JavaScript can still use the key to decrypt; this protects
+// a copy of Web Storage and removes the previously stored raw password.
+import { readDeviceKey, removeDeviceKey, storeDeviceKey } from './device-storage-key'
+
+const LEGACY_KEY = '__crypto_session_key__'
+const KEY_NAME = 'api-credentials'
 
 const ENCRYPTION_ALGORITHM = 'AES-GCM'
 const KEY_LENGTH = 256
@@ -15,18 +14,7 @@ const IV_LENGTH = 12
  * Generate a cryptographic key from a password
  * Uses PBKDF2 to derive a key from the user's session
  */
-async function deriveKey(password: string, salt: BufferSource): Promise<CryptoKey> {
-  const encoder = new TextEncoder()
-  const passwordBuffer = encoder.encode(password)
-  
-  const baseKey = await crypto.subtle.importKey(
-    'raw',
-    passwordBuffer,
-    'PBKDF2',
-    false,
-    ['deriveBits', 'deriveKey']
-  )
-  
+async function deriveKey(baseKey: CryptoKey, salt: BufferSource): Promise<CryptoKey> {
   return crypto.subtle.deriveKey(
     {
       name: 'PBKDF2',
@@ -41,25 +29,38 @@ async function deriveKey(password: string, salt: BufferSource): Promise<CryptoKe
   )
 }
 
-/**
- * Get or create a persistent encryption password
- * This is stored in localStorage to persist across browser sessions
- */
-function getSessionPassword(): string {
-  if (typeof window === 'undefined') return ''
-  
-  const STORAGE_KEY = '__crypto_session_key__'
-  let password = localStorage.getItem(STORAGE_KEY)
-  
-  if (!password) {
-    // Generate a random password for encryption
-    const array = new Uint8Array(32)
-    crypto.getRandomValues(array)
-    password = Array.from(array, byte => byte.toString(16).padStart(2, '0')).join('')
-    localStorage.setItem(STORAGE_KEY, password)
+async function readOrCreateCredentialKey(): Promise<CryptoKey> {
+  const legacy = localStorage.getItem(LEGACY_KEY)
+  const existing = await readDeviceKey(KEY_NAME)
+  if (existing) {
+    if (legacy && localStorage.getItem(LEGACY_KEY) === legacy) localStorage.removeItem(LEGACY_KEY)
+    return existing
   }
-  
-  return password
+
+  // Import the old PBKDF2 seed unchanged so all previous ciphertext still works.
+  const seed = legacy ? new TextEncoder().encode(legacy) : crypto.getRandomValues(new Uint8Array(32))
+  const candidate = await crypto.subtle.importKey('raw', seed, 'PBKDF2', false, ['deriveKey'])
+  const key = await storeDeviceKey(KEY_NAME, candidate)
+  if (legacy && localStorage.getItem(LEGACY_KEY) === legacy) localStorage.removeItem(LEGACY_KEY)
+  return key
+}
+
+let keyOperation: Promise<void> = Promise.resolve()
+
+function withCredentialKey<T>(operation: () => Promise<T>): Promise<T> {
+  const pending = keyOperation.then(operation)
+  keyOperation = pending.then(() => undefined, () => undefined)
+  return pending
+}
+
+async function getCredentialKey(): Promise<CryptoKey> {
+  try {
+    return await withCredentialKey(readOrCreateCredentialKey)
+  } catch (cause) {
+    const error = new Error('Credential device key is unavailable', { cause })
+    error.name = 'CredentialDeviceKeyUnavailableError'
+    throw error
+  }
 }
 
 /**
@@ -67,7 +68,8 @@ function getSessionPassword(): string {
  * Returns base64-encoded encrypted data with salt and IV
  */
 export async function encrypt(plaintext: string): Promise<string> {
-  if (typeof window === 'undefined' || !plaintext) return plaintext
+  if (!plaintext) return plaintext
+  if (typeof window === 'undefined') throw new Error('Credential encryption requires a browser')
   
   try {
     const encoder = new TextEncoder()
@@ -78,8 +80,7 @@ export async function encrypt(plaintext: string): Promise<string> {
     const iv = crypto.getRandomValues(new Uint8Array(IV_LENGTH))
     
     // Derive encryption key
-    const password = getSessionPassword()
-    const key = await deriveKey(password, salt)
+    const key = await deriveKey(await getCredentialKey(), salt)
     
     // Encrypt the data
     const encryptedData = await crypto.subtle.encrypt(
@@ -94,7 +95,6 @@ export async function encrypt(plaintext: string): Promise<string> {
     combined.set(iv, salt.length)
     combined.set(new Uint8Array(encryptedData), salt.length + iv.length)
     
-    // Convert to base64
     return btoa(String.fromCharCode(...combined))
   } catch (error) {
     // Never fall back to storing the plaintext — callers catch and skip the save
@@ -132,8 +132,7 @@ export async function decrypt(encryptedText: string): Promise<string> {
     const encryptedData = combined.slice(16 + IV_LENGTH)
     
     // Derive decryption key
-    const password = getSessionPassword()
-    const key = await deriveKey(password, salt)
+    const key = await deriveKey(await getCredentialKey(), salt)
     
     // Decrypt the data
     const decryptedData = await crypto.subtle.decrypt(
@@ -161,12 +160,14 @@ export function isEncrypted(value: string): boolean {
   return /^[A-Za-z0-9+/=]+$/.test(value) && value.length > 40
 }
 
-/**
- * Clear the encryption key
- * Call this on logout or when clearing all data
- */
-export function clearSessionKey(): void {
-  if (typeof window !== 'undefined') {
-    localStorage.removeItem('__crypto_session_key__')
-  }
+/** Reset only credential material after the caller invalidates in-flight credential writes. */
+export function clearSessionKey(): Promise<void> {
+  if (typeof window === 'undefined') return Promise.resolve()
+  return withCredentialKey(async () => {
+    try {
+      localStorage.removeItem(LEGACY_KEY)
+    } finally {
+      await removeDeviceKey(KEY_NAME)
+    }
+  })
 }

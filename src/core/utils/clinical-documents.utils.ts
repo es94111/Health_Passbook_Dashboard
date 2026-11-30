@@ -6,6 +6,7 @@
 // checkbox list, so the document ids the UI ticks match exactly what the context
 // builder includes. The feature layer (DocumentSummaryCard) keeps its own
 // i18n-rich adapter for pretty display; this stays in core (no i18n / no UI).
+import { parse, type DefaultTreeAdapterTypes } from 'parse5'
 import type { ClinicalContextSection } from '../interfaces/data-category.interface'
 import type {
   CompositionEntity,
@@ -36,23 +37,45 @@ interface DocumentSource {
   documentReferences?: DocumentReferenceEntity[]
 }
 
-export function stripHtmlToText(html: string): string {
-  return html
-    // Drop <style>/<script>/<head> bodies entirely — their contents (CSS/JS)
-    // are not document text and otherwise leak in as garbage.
-    .replace(/<style[\s\S]*?<\/style>/gi, '')
-    .replace(/<script[\s\S]*?<\/script>/gi, '')
-    .replace(/<head[\s\S]*?<\/head>/gi, '')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(td|th)>/gi, '\t')
-    .replace(/<\/(p|div|li|tr|h[1-6])>/gi, '\n')
-    .replace(/<\/table>/gi, '\n')
-    .replace(/<li[^>]*>/gi, '• ')
-    .replace(/<[^>]+>/g, '')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&amp;/gi, '&')
+const invisibleNarrativeElements = new Set(['head', 'script', 'style', 'template'])
+const narrativeBlockElements = new Set(['p', 'div', 'li', 'tr', 'table', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'])
+
+/** Extract plain text, preserving inline typography in the document layout. */
+export function stripHtmlToText(html: string, layout: 'document' | 'compact' = 'document'): string {
+  const nodes: Array<DefaultTreeAdapterTypes.Node | string> = [parse(html)]
+  const text: string[] = []
+
+  while (nodes.length > 0) {
+    const node = nodes.pop()!
+    if (typeof node === 'string') {
+      text.push(node)
+      continue
+    }
+    if (node.nodeName === '#text' && 'value' in node) {
+      text.push(node.value.replaceAll('\u00a0', ' '))
+      continue
+    }
+    // Compact excerpts treat markup boundaries as word breaks. In the
+    // document layout, inline markup may be part of a single expression.
+    if (layout === 'compact') text.push(' ')
+    if (invisibleNarrativeElements.has(node.nodeName)) continue
+
+    if (layout === 'compact') {
+      nodes.push(' ')
+    } else {
+      if (node.nodeName === 'li') text.push('• ')
+      if (node.nodeName === 'td' || node.nodeName === 'th') nodes.push('\t')
+      if (node.nodeName === 'br' || narrativeBlockElements.has(node.nodeName)) nodes.push('\n')
+    }
+
+    if ('childNodes' in node) {
+      for (let i = node.childNodes.length - 1; i >= 0; i -= 1) nodes.push(node.childNodes[i])
+    }
+  }
+
+  const extracted = text.join('')
+  if (layout === 'compact') return extracted.replace(/\s+/g, ' ').trim()
+  return extracted
     .split('\n')
     .map((line) => line.trim())
     .filter(Boolean)

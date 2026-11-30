@@ -705,7 +705,7 @@ export async function testOpenAiCompatibleAgentCapability(
         fetchImpl: probeFetch,
         origin: options.origin,
       }),
-      system: 'This is a capability test with synthetic data only. Follow the requested tool flow exactly.',
+      instructions: 'This is a capability test with synthetic data only. Follow the requested tool flow exactly.',
       messages: [
         {
           role: 'user',

@@ -3,7 +3,7 @@
 
 import { useGalleryImport } from "@/features/prompt-gallery/hooks/useGalleryImport"
 import { gallerySourceKey } from "@/src/shared/utils/gallery-template.utils"
-import { useState } from "react"
+import { useLayoutEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import {
   Select,
@@ -39,7 +39,13 @@ interface ChatTemplatesSettingsProps {
   initialTemplateId?: string
 }
 
-export function ChatTemplatesSettings({ initialTemplateId }: ChatTemplatesSettingsProps = {}) {
+export function ChatTemplatesSettings(props: ChatTemplatesSettingsProps = {}) {
+  const { user } = useAuth()
+  const { audience } = useAudience()
+  return <AccountChatTemplatesSettings key={JSON.stringify([user?.uid ?? null, audience])} {...props} />
+}
+
+function AccountChatTemplatesSettings({ initialTemplateId }: ChatTemplatesSettingsProps) {
   const { t, locale } = useLanguage()
   const { audience } = useAudience()
   const { user } = useAuth()
@@ -53,17 +59,28 @@ export function ChatTemplatesSettings({ initialTemplateId }: ChatTemplatesSettin
     saveTemplates,
     maxTemplates,
     isSaving,
+    isImporting,
+    saveFailed,
     moveTemplate,
   } = useChatTemplates()
   const { selectedTemplateId, setAsDefault } = useTemplateSelector()
 
   const audienceLabel = audience === "medical" ? t.audience.medical : t.audience.patient
   const AudienceIcon = audience === "medical" ? Stethoscope : User
-  const canAddTemplate = templates.length < maxTemplates
+  const canEditTemplates = !isLoading && !isSaving && !isImporting
+  const canAddTemplate = canEditTemplates && templates.length < maxTemplates
   const canRemoveTemplate = templates.length > 1
 
   const [activeId, setActiveId] = useState(initialTemplateId || selectedTemplateId || templates[0]?.id || "")
-  const [showPromptGallery, setShowPromptGallery] = useState(false)
+  const [galleryRequested, setGalleryRequested] = useState(false)
+  const galleryScope = JSON.stringify([user?.uid ?? null, audience])
+  const showPromptGallery = canEditTemplates && galleryRequested
+  const activeGalleryScope = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    activeGalleryScope.current = showPromptGallery ? galleryScope : null
+    return () => { activeGalleryScope.current = null }
+  }, [galleryScope, showPromptGallery])
+  const setShowPromptGallery = (open: boolean) => setGalleryRequested(open && canEditTemplates)
   const [showShareDialog, setShowShareDialog] = useState(false)
   const [templateToShare, setTemplateToShare] = useState<{ label: string; content: string } | null>(null)
 
@@ -94,7 +111,8 @@ export function ChatTemplatesSettings({ initialTemplateId }: ChatTemplatesSettin
 
   const galleryImport = useGalleryImport({
     inline: true,
-    scope: `${user?.uid ?? 'guest'}:${audience}:chat`,
+    // Discard pending duplicate or copy actions across a provider lock.
+    scope: canEditTemplates ? galleryScope : '',
     items: templates.map(item => ({ ...item, title: item.label })),
     add: value => addTemplate({ label: value.title, content: value.content, sourcePromptKey: value.sourcePromptKey, sourcePromptFingerprint: value.sourcePromptFingerprint, sourcePromptVersion: value.sourcePromptVersion }),
     update: (id, value) => updateTemplate(id, { label: value.title, content: value.content, sourcePromptFingerprint: value.sourcePromptFingerprint, sourcePromptVersion: value.sourcePromptVersion }),
@@ -102,7 +120,7 @@ export function ChatTemplatesSettings({ initialTemplateId }: ChatTemplatesSettin
     select: setActiveId,
   })
   const handleSelectPrompt = (prompt: SharedPrompt, useAs?: PromptType, onImported?: () => void) => {
-    if (useAs === "summary") return
+    if (!showPromptGallery || activeGalleryScope.current !== galleryScope || useAs === "summary") return
     setShowPromptGallery(false)
     galleryImport.importPrompt({ title: prompt.title, content: prompt.prompt, sourcePromptKey: gallerySourceKey(prompt), sourcePromptVersion: prompt.version ?? 1 }, onImported)
   }
@@ -117,7 +135,7 @@ export function ChatTemplatesSettings({ initialTemplateId }: ChatTemplatesSettin
       nameKey="label"
       promptKey="content"
       onApply={applyTemplates}
-      disabled={isLoading || isSaving}
+      disabled={!canEditTemplates}
     />
   )
 
@@ -215,7 +233,7 @@ export function ChatTemplatesSettings({ initialTemplateId }: ChatTemplatesSettin
           </nav>
 
           <div className="space-y-1 border-t p-2">
-            <Button type="button" variant="ghost" size="sm" className="h-8 w-full justify-start gap-2 text-xs" onClick={() => setShowPromptGallery(true)}>
+            <Button type="button" variant="ghost" size="sm" className="h-8 w-full justify-start gap-2 text-xs" onClick={() => setShowPromptGallery(true)} disabled={!canEditTemplates}>
               <Library className="h-3.5 w-3.5 text-primary" />
               {t.promptGallery.browseGallery}
             </Button>
@@ -225,22 +243,24 @@ export function ChatTemplatesSettings({ initialTemplateId }: ChatTemplatesSettin
 
         <div className="min-w-0">
           {activeTemplate && activeIndex >= 0 ? (
-            <TemplateEditor
-              template={activeTemplate}
-              index={activeIndex}
-              canRemove={canRemoveTemplate}
-              canMoveUp={activeIndex > 0}
-              canMoveDown={activeIndex < templates.length - 1}
-              isDefault={activeTemplate.id === selectedTemplateId}
-              onUpdate={updateTemplate}
-              onRemove={handleRemoveTemplate}
-              onMove={handleMove}
-              onShare={(template) => {
-                setTemplateToShare({ label: template.label, content: template.content })
-                setShowShareDialog(true)
-              }}
-              onSetAsDefault={setAsDefault}
-            />
+            <fieldset disabled={!canEditTemplates}>
+              <TemplateEditor
+                template={activeTemplate}
+                index={activeIndex}
+                canRemove={canRemoveTemplate}
+                canMoveUp={activeIndex > 0}
+                canMoveDown={activeIndex < templates.length - 1}
+                isDefault={activeTemplate.id === selectedTemplateId}
+                onUpdate={updateTemplate}
+                onRemove={handleRemoveTemplate}
+                onMove={handleMove}
+                onShare={(template) => {
+                  setTemplateToShare({ label: template.label, content: template.content })
+                  setShowShareDialog(true)
+                }}
+                onSetAsDefault={setAsDefault}
+              />
+            </fieldset>
           ) : (
             <div className="rounded-xl border border-dashed py-12 text-center text-sm text-muted-foreground">
               <FileText className="mx-auto mb-2 h-5 w-5 text-primary/60" />
@@ -253,22 +273,30 @@ export function ChatTemplatesSettings({ initialTemplateId }: ChatTemplatesSettin
       <div className="flex flex-wrap items-center gap-2 border-t pt-3">
         <div className="flex items-center gap-1.5 text-[0.6875rem] text-muted-foreground">
           {user ? <Cloud className="h-3.5 w-3.5" /> : <HardDrive className="h-3.5 w-3.5" />}
-          {user ? t.settings.templateAccountSync : t.settings.templateBrowserAutosave}
+          {isImporting ? (
+            <span role="status">{locale === "zh-TW" ? "正在匯入訪客範本…" : "Importing guest templates…"}</span>
+          ) : user ? t.settings.templateAccountSync : t.settings.templateBrowserAutosave}
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-2">
-          <Button type="button" variant="outline" size="sm" className="h-8 gap-1.5 text-xs sm:hidden" onClick={() => setShowPromptGallery(true)}>
+          <Button type="button" variant="outline" size="sm" className="h-8 gap-1.5 text-xs sm:hidden" onClick={() => setShowPromptGallery(true)} disabled={!canEditTemplates}>
             <Library className="h-3.5 w-3.5" />
             {t.promptGallery.browseGallery}
           </Button>
           <div className="sm:hidden">{restoreControl}</div>
           {user ? (
-            <Button type="button" size="sm" className="h-8 gap-1.5 text-xs" onClick={() => void saveTemplates()} disabled={isSaving}>
+            <Button type="button" size="sm" className="h-8 gap-1.5 text-xs" onClick={() => void saveTemplates()} disabled={!canEditTemplates}>
               <Save className="h-3.5 w-3.5" />
               {isSaving ? t.settings.saving : t.settings.saveTemplates}
             </Button>
           ) : null}
         </div>
       </div>
+
+      {saveFailed ? (
+        <p role="alert" className="text-sm text-destructive">
+          {locale === "zh-TW" ? "範本儲存失敗。編輯內容仍在，請再試一次。" : "Could not save templates. Your edits are still here. Try again."}
+        </p>
+      ) : null}
 
       {galleryImport.dialog}
       <PromptGalleryDialog open={showPromptGallery} onOpenChange={setShowPromptGallery} mode="chat" onSelectPrompt={handleSelectPrompt} />

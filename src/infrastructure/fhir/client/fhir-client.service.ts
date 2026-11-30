@@ -1,6 +1,6 @@
 import { purgeClinicalSourceSession } from '@/src/infrastructure/fhir/services/clinical-source-session'
 // FHIR Client Service
-import type FHIR from 'fhirclient'
+import type FHIR from 'fhirclient/browser'
 import { LocalBundleService } from '@/src/infrastructure/fhir/services/local-bundle.service'
 
 export type FHIRClient = Awaited<ReturnType<typeof FHIR.oauth2.ready>>
@@ -159,7 +159,7 @@ export class FhirClientService {
     const generation = this.sessionGeneration
     const pending = (async () => {
       try {
-        const FHIR = (await import('fhirclient')).default
+        const FHIR = (await import('fhirclient/browser')).default
         const client = await FHIR.oauth2.ready()
         if (generation !== this.sessionGeneration) throw new LocalBundleModeError()
         this.client = client

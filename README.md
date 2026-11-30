@@ -1,7 +1,7 @@
 # 醫析 MediPrisma · SMART on FHIR（本地複製版）
 
-**目前版本：4.1.0** — 本 repo 自訂版號（上游識別 0.51.1 之程式基線）。
-4.1.0 改為自架 Google OIDC＋PostgreSQL session／文件儲存，登入不再依賴 Firebase Auth；4.0.2 Docker 執行期組態注入；4.0.1 README 增補修改清單；4.0.0 專案轉換為 MediPrisma 本地複製版（自架 AI、OpenBao 金鑰管理與自動輪換、移除測試與模擬資料、維持原本 GitHub CI）。
+**目前版本：4.1.1** — 本 repo 自訂版號（上游識別 0.51.1 之程式基線）。
+4.1.1 更新依賴並新增品質檢查。4.1.0 改為自架 Google OIDC＋PostgreSQL session／文件儲存，登入不再依賴 Firebase Auth；4.0.2 Docker 執行期組態注入；4.0.1 README 增補修改清單；4.0.0 專案轉換為 MediPrisma 本地複製版（自架 AI、OpenBao 金鑰管理與自動輪換、移除測試與模擬資料、維持原本 GitHub CI）。
 
 > ## 專案來源與修改聲明
 >
@@ -133,7 +133,7 @@ cp .env.example .env.local
 npm run dev
 ```
 
-不需要 clone 私有 repo 或登入 GitHub 就能安裝、開發與建置。私有 CDSS 套件未安裝時，照護指引入口不顯示；FHIR 匯入、示範資料、報告、AI 摘要與計算機仍可使用。SDK JSON 轉換器已附於 `vendor/`，不需要 SDK repo 權限；若部署未包含這份 artifact，僅接受 FHIR Bundle。個人化衛教內容也由私有套件提供，缺少時保留入口並顯示尚未安裝，不會產生替代建議。
+不需要 clone 私有 repo 或登入 GitHub 就能安裝、開發與建置。私有 CDSS 套件未安裝時，照護指引入口不顯示；FHIR 匯入、報告、AI 摘要與計算機仍可使用。SDK JSON 轉換器已附於 `vendor/`，不需要 SDK repo 權限；若部署未包含這份 artifact，僅接受 FHIR Bundle。個人化衛教內容也由私有套件提供，缺少時保留入口並顯示尚未安裝，不會產生替代建議。
 
 需要完整私有功能的開發者可先 `gh auth login -h github.com`，再執行 `npm run packages:ci`。參見 [套件與權限說明](docs/personalization-private-packages.md)。
 
@@ -165,12 +165,12 @@ npm run dev
 | `npm run lint` | 程式檢查 |
 | `npm run typecheck` | 依已安裝套件檢查型別；完整環境仍涵蓋測試 |
 | `npm test` | Jest 單元與元件測試 |
-| `npm run test:e2e` | Playwright 瀏覽器測試，準備方式見 [E2E 文件](e2e/README.md) |
+| `npm run test:optional` | 檢查公開模式與選用套件的建置設定 |
 | `npm run check:lockfile` | 檢查跨平台 lockfile 完整性 |
 
 **依賴維護**：現有套件版本更新使用 `npm run bump:dep -- <package> <version>`；新增／移除或更動依賴樹時使用 `npm run packages:install` 及對應包裝腳本，避免直接 `npm install` 遺失 Linux 所需的 lockfile 項目。詳見 [AGENTS.md](AGENTS.md)。
 
-`master` 的程式變更通過 CI 後，工作流程會部署 GitHub Pages，並在同步憑證已設定時更新 `mediprisma.tw/app`。純 Markdown／文件變更會略過主 CI。靜態網站的安全 response headers 須由託管平台設定，不能依賴 Next.js `headers()`。
+PR 會執行 lint、型別檢查、Jest、靜態匯出和 Docker 啟動測試。`main` 與 `v*` Tag 會建置並發布 Docker 映像，Tag 另會建立 GitHub Release。靜態匯出製品可以自行部署，安全回應標頭須由託管平台設定。
 
 ### SMART on FHIR 註冊
 

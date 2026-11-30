@@ -1,3 +1,4 @@
+import { installDeviceStorageCryptoFixtures } from '../../support/device-storage-crypto'
 import { toast } from 'sonner'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { Timestamp } from 'firebase/firestore'
@@ -33,6 +34,8 @@ const cases = [
     showInSummary: true, autoGenerate: false, outputFormat: 'markdown' as const, languagePolicy: 'interface-language' as const }, nameKey: 'title', promptKey: 'prompt' },
 ]
 
+installDeviceStorageCryptoFixtures()
+
 beforeEach(() => localStorage.clear())
 
 test.each(cases)('$kind account backup recovers through its real Firestore encoder after a reload', async ({ kind, original, defaults, save, nameKey, promptKey }) => {
@@ -49,7 +52,8 @@ test.each(cases)('$kind account backup recovers through its real Firestore encod
   fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: en.settings.templateRestoreTitle }))
   await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
   const storedBackup = localStorage.getItem(storageKey)
-  expect(storedBackup).toContain(createdAt.toISOString())
+  expect(storedBackup).toMatch(/^encrypted-template:v1:/)
+  expect(storedBackup).not.toContain(createdAt.toISOString())
   first.unmount()
   render(<TemplateRestore<TestTemplate> {...props} items={[defaults]} />)
   fireEvent.click(await screen.findByRole('button', { name: en.settings.templateRestoreRecover }))

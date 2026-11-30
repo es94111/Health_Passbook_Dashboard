@@ -1,6 +1,30 @@
 {
-  "currentVersion": "4.1.0",
+  "currentVersion": "4.1.1",
   "releases": [
+    {
+      "version": "4.1.1",
+      "date": "2026-11-30",
+      "title": "依賴安全更新與公開建置驗證",
+      "type": "fixed",
+      "changes": [
+        {
+          "tag": "fixed",
+          "text": "更新 Next.js、Zod、DOMPurify 與相關依賴，修復目前 GitHub Dependabot 告警涉及的公開套件版本。"
+        },
+        {
+          "tag": "fixed",
+          "text": "維持 SMART on FHIR 瀏覽器登入相容性，修正公開模式下尿液 ACR 報告欄位的名稱對應。"
+        },
+        {
+          "tag": "improved",
+          "text": "新增 GitHub Actions 品質檢查與 CodeQL，npm audit 發現告警時會回報失敗。"
+        },
+        {
+          "tag": "fixed",
+          "text": "加固臨床敘述的 HTML 解析與 Roche 匯入來源辨識，並將瀏覽器端自訂範本和 API 金鑰的加密金鑰改由 WebCrypto 管理。"
+        }
+      ]
+    },
     {
       "version": "4.1.0",
       "date": "2026-11-16",

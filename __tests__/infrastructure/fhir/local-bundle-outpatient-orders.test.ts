@@ -29,13 +29,15 @@ it.each(['relative', 'absolute', 'uuid'])('imports %s references with orders and
   const snapshot = buildOverviewSnapshot({ clinicalData: data.collection, catalog }, { nowMs: Date.parse('2026-10-01T00:00:00Z'), locale: 'en' })
   expect(snapshot.clinicalContext).toContain('1.2')
   expect(formatSourceList(snapshot.catalog)).toContain('ordered tests: Synthetic creatinine order')
-  const profile = createHospitalAwareCdssPatientProfile({
-    now: new Date('2026-10-01T00:00:00Z'), patient: { id: 'patient', age: 60, gender: 'female' },
-    conditions: [], encounters: [], medications: [], allergies: [], carePlans: [],
-    observations: data.collection.observations, diagnosticReports: data.collection.diagnosticReports,
-  })
-  expect(profile.facts.serumCreatinine?.numericValue).toBe(1.2)
-  expect(profile.facts.serumCreatinine?.sources?.some(source => source.resourceId === resultId)).toBe(true)
+  if (process.env.TEST_OPTIONAL_CARE === 'installed') {
+    const profile = createHospitalAwareCdssPatientProfile({
+      now: new Date('2026-10-01T00:00:00Z'), patient: { id: 'patient', age: 60, gender: 'female' },
+      conditions: [], encounters: [], medications: [], allergies: [], carePlans: [],
+      observations: data.collection.observations, diagnosticReports: data.collection.diagnosticReports,
+    })
+    expect(profile.facts.serumCreatinine?.numericValue).toBe(1.2)
+    expect(profile.facts.serumCreatinine?.sources?.some(source => source.resourceId === resultId)).toBe(true)
+  }
 })
 
 it('keeps the visit of every order a result is basedOn, including a draw shared by two visits', () => {

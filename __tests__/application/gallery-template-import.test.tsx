@@ -1,12 +1,13 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
+import { installDeviceStorageCryptoFixtures } from '../support/device-storage-crypto'
 
 let mockAudience: 'medical' | 'patient' = 'medical'
 jest.mock('@/src/application/providers/auth.provider', () => ({ useAuth: () => ({ user: null, loading: false }) }))
 jest.mock('@/src/application/providers/language.provider', () => ({ useLanguage: () => ({ locale: 'en' }) }))
 jest.mock('@/src/application/providers/audience.provider', () => ({ useAudience: () => ({ audience: mockAudience }) }))
 jest.mock('@/src/infrastructure/firebase/template-sync', () => ({
-  subscribeToChatTemplates: jest.fn(), replaceAllChatTemplates: jest.fn(), batchSaveChatTemplates: jest.fn(),
+  subscribeToChatTemplates: jest.fn(), applyChatTemplateChanges: jest.fn(), batchSaveChatTemplates: jest.fn(),
 }))
 jest.mock('@/src/infrastructure/firebase/clinical-insights-sync', () => ({
   subscribeToClinicalInsightPanels: jest.fn(), applyClinicalInsightPanelChanges: jest.fn(),
@@ -22,6 +23,16 @@ function useLibraries() { return { chat: useChatTemplates(), summary: useClinica
 const chatImport = { label: 'Gallery template', content: 'Full prompt', sourcePromptKey: gallerySourceKey({ id: 'source' }) }
 const summaryImport = { title: chatImport.label, prompt: chatImport.content, sourcePromptKey: chatImport.sourcePromptKey,
   outputFormat: 'markdown' as const, languagePolicy: 'interface-language' as const, showInSummary: true, autoGenerate: false }
+afterEach(async () => {
+  // Let queued browser writes finish before replacing the fixture database.
+  const { result, unmount } = renderHook(useLibraries, { wrapper })
+  try {
+    await waitFor(() => expect(result.current.chat.isLoading).toBe(false))
+  } finally {
+    unmount()
+  }
+})
+installDeviceStorageCryptoFixtures()
 beforeEach(() => { localStorage.clear(); mockAudience = 'medical' })
 
 it('reuses both imports even for two clicks before React renders, and preserves edits', async () => {
@@ -53,6 +64,7 @@ it('reuses both imports even for two clicks before React renders, and preserves 
 
 it('adopts exact legacy copies without deleting duplicates or merging different content', async () => {
   const { result } = renderHook(useLibraries, { wrapper })
+  await waitFor(() => expect(result.current.chat.isLoading).toBe(false))
   let chatId: string | null = null
   let summaryId: string | null = null
   act(() => {
@@ -77,6 +89,7 @@ it('adopts exact legacy copies without deleting duplicates or merging different 
 
 it('keeps source identity across a guest chat reload and summary apply/restore', async () => {
   const first = renderHook(useLibraries, { wrapper })
+  await waitFor(() => expect(first.result.current.chat.isLoading).toBe(false))
   act(() => {
     first.result.current.chat.addTemplate(chatImport)
     first.result.current.summary.addPanel(summaryImport)
@@ -88,12 +101,14 @@ it('keeps source identity across a guest chat reload and summary apply/restore',
   const templates = first.result.current.chat.templates
   first.unmount()
   const next = renderHook(useLibraries, { wrapper })
+  await waitFor(() => expect(next.result.current.chat.isLoading).toBe(false))
   act(() => { next.result.current.chat.addTemplate(chatImport) })
   expect(next.result.current.chat.templates).toEqual(templates)
 })
 
-it('scopes imports by audience and tenant, while manual additions stay independent', () => {
+it('scopes imports by audience and tenant, while manual additions stay independent', async () => {
   const { result, rerender } = renderHook(useLibraries, { wrapper })
+  await waitFor(() => expect(result.current.chat.isLoading).toBe(false))
   act(() => { result.current.chat.addTemplate(chatImport); result.current.summary.addPanel(summaryImport) })
   const medicalId = result.current.chat.templates.at(-1)!.id
   mockAudience = 'patient'
@@ -115,6 +130,7 @@ it('scopes imports by audience and tenant, while manual additions stay independe
 
 it('reuses existing imports at capacity but rejects new sources', async () => {
   const { result } = renderHook(useLibraries, { wrapper })
+  await waitFor(() => expect(result.current.chat.isLoading).toBe(false))
   expect(result.current.chat.maxTemplates).toBe(20)
   const template = { ...result.current.chat.templates[0], ...chatImport, id: 'saved-chat' }
   const panel = { ...result.current.summary.panels[0], ...summaryImport, id: 'saved-summary' }
@@ -136,8 +152,9 @@ it('reuses existing imports at capacity but rejects new sources', async () => {
   expect(result.current.summary.panels).toHaveLength(result.current.summary.maxPanels)
 })
 
-it('allows importing a source again after its saved copy is explicitly deleted', () => {
+it('allows importing a source again after its saved copy is explicitly deleted', async () => {
   const { result } = renderHook(useLibraries, { wrapper })
+  await waitFor(() => expect(result.current.chat.isLoading).toBe(false))
   let chatId: string | null = null
   let panelId: string | null = null
   act(() => {

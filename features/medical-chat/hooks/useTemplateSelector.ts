@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react"
 import { useChatTemplates } from "@/src/application/providers/chat-templates.provider"
+import { encryptTemplateData, readDeviceTemplateData } from "@/src/shared/utils/template-device-storage"
 
 const STORAGE_KEY = "selected-template-id"
 
@@ -23,30 +24,31 @@ export function useTemplateSelector() {
     return templates.find((template) => template.id === selectedTemplateId) ?? fallback
   }, [selectedTemplateId, templates])
 
-  // Persist selectedTemplateId to localStorage
+  // Keep the remembered selection in the same encrypted storage as custom templates.
   useEffect(() => {
-    if (typeof window === "undefined") return
-    if (selectedTemplateId) {
-      localStorage.setItem(STORAGE_KEY, selectedTemplateId)
-    }
-  }, [selectedTemplateId])
+    if (isLoading || !hasInitialized || !selectedTemplateId) return
+    let active = true
+    void encryptTemplateData(STORAGE_KEY, selectedTemplateId).then((value) => {
+      if (active) localStorage.setItem(STORAGE_KEY, value)
+    }).catch(() => {
+      // The selection still works in memory when the browser denies storage.
+    })
+    return () => { active = false }
+  }, [selectedTemplateId, hasInitialized, isLoading])
 
-  // One-time init AFTER mount + templates load: restore the persisted
-  // selection, validate it against current templates, fall back to the first.
-  // Reading localStorage here (not in the useState initializer) is what keeps
-  // the first client render identical to the server/prerendered HTML.
+  // Read the preference after hydration, including plain IDs stored by older builds.
   useEffect(() => {
     if (isLoading || hasInitialized || !templates.length) return
-
-    const stored =
-      typeof window !== "undefined" ? localStorage.getItem(STORAGE_KEY) : null
-    const isValid = stored ? templates.some((t) => t.id === stored) : false
-
-    // Restore only after hydration and after async templates have loaded; a
-    // lazy initializer would make the first client render differ from SSR.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setSelectedTemplateId(isValid ? (stored as string) : templates[0].id)
-    setHasInitialized(true)
+    let active = true
+    const initialize = async () => {
+      const stored = await readDeviceTemplateData(STORAGE_KEY, (raw) => raw).catch(() => null)
+      if (!active) return
+      const preferred = templates.find((template) => template.id === stored?.value) ?? templates[0]
+      setSelectedTemplateId((current) => current || preferred.id)
+      setHasInitialized(true)
+    }
+    void initialize()
+    return () => { active = false }
   }, [templates, isLoading, hasInitialized])
 
   const setAsDefault = (templateId: string) => {

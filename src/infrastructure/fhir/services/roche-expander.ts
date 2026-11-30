@@ -25,17 +25,32 @@
 //   DiagnosticReport.presentedForm — those are decoded in useReportsData (the
 //   presentedForm loop), not here.
 
-/** True if any resource carries a Roche DIP marker (extension / identifier /
- *  codesystem under dip.roche.com). Cheap structural check — a plain TW-Core or
- *  健保存摺 bundle has none, so this stays a strict no-op for them. */
-function isRocheBundle(entries: any[]): boolean {
-  return entries.some((r) => {
-    try {
-      return JSON.stringify(r).includes('dip.roche.com')
-    } catch {
-      return false
+function isRocheMarkerUrl(value: string): boolean {
+  try {
+    const url = new URL(value)
+    return (url.protocol === 'http:' || url.protocol === 'https:') && url.hostname === 'dip.roche.com'
+  } catch {
+    return false
+  }
+}
+
+/** Recognize a Roche DIP extension, identifier system, or code system. */
+function isRocheBundle(entries: unknown[]): boolean {
+  const pending: unknown[] = [...entries]
+  const seen = new WeakSet<object>()
+  while (pending.length > 0) {
+    const node = pending.pop()
+    if (typeof node !== 'object' || node === null || seen.has(node)) continue
+    seen.add(node)
+
+    for (const [key, value] of Object.entries(node)) {
+      if (typeof value === 'object' && value !== null) pending.push(value)
+      if (typeof value === 'string' && (key === 'system' || key === 'url') && isRocheMarkerUrl(value)) {
+        return true
+      }
     }
-  })
+  }
+  return false
 }
 
 /** A Reference-like node = an object holding a single `identifier` object (not a

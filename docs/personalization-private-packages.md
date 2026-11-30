@@ -68,10 +68,10 @@ repo 提交的 `.npmrc` 不含憑證；開發者與 CI 由 `NODE_AUTH_TOKEN` 提
 ```json
 {
   "optionalDependencies": {
-    "@voho0000/clinical-lab-normalization": "1.1.1",
+    "@voho0000/clinical-lab-normalization": "1.5.0",
     "@voho0000/personalization-sdk": "1.0.0",
-    "@voho0000/personalized-care": "2.14.0",
-    "@voho0000/personalized-care-fhir": "1.9.13",
+    "@voho0000/personalized-care": "2.29.0",
+    "@voho0000/personalized-care-fhir": "1.17.14",
     "@voho0000/personalized-education": "1.4.1"
   }
 }
@@ -79,7 +79,7 @@ repo 提交的 `.npmrc` 不含憑證；開發者與 CI 由 `NODE_AUTH_TOKEN` 提
 
 院內離線版在建置階段下載套件，產出的靜態檔已包含規則，執行時不需要連外。
 
-公開主 repo 的 GitHub Actions 應設定 repository secret `PACKAGES_TOKEN`，其內容使用只具 `read:packages` 的 token。工作流程只在 `npm ci` 階段把它映射成 `NODE_AUTH_TOKEN`，不寫入檔案或 log。
+公開 CI 直接安裝公開依賴。需要完整功能的受控建置可在安裝步驟以 `NODE_AUTH_TOKEN` 提供具 `read:packages` 權限的憑證。Dependabot 存取 GitHub Packages 使用套件管理員授予的 Actions 讀取權限，可參考 [GitHub 的設定說明](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/manage-your-dependency-security/configure-access-to-private-registries#configuring-private-github-hosted-registries)。
 
 ## 無私有 repo 權限的安裝與部署
 

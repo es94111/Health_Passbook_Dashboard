@@ -38,8 +38,10 @@ it.each([true, false])('uses one selected revision=%s consistently in serial evi
   expect(selected.input.observations).toHaveLength(1)
   expect(selected.input.diagnosticReports.every((report: any) => report._observations?.length === 1)).toBe(true)
   expect(selected.excluded).toEqual([])
-  const profile = createHospitalAwareCdssPatientProfile(input)
-  expect(profile.excludedClinicalRecordVariants).toBeUndefined()
+  if (process.env.TEST_OPTIONAL_CARE === 'installed') {
+    const profile = createHospitalAwareCdssPatientProfile(input)
+    expect(profile.excludedClinicalRecordVariants).toBeUndefined()
+  }
   const results = mapResults(data.diagnosticReports, data.observations, 'Patient/synthetic')
   const resources = [...results.entries, ...results.referencedOnly].map(entry => entry.resource)
   for (const resource of resources) {
@@ -70,9 +72,11 @@ it('quarantines unresolved narrative-only report revisions while retaining unrel
   const selected = selectCdssClinicalInputs({ observations: [], diagnosticReports: reports })
   expect(selected.input.diagnosticReports).toEqual([reports[2]])
   expect(selected.excluded).toEqual(reports.slice(0, 2).map(report => ({ ...annotation, resourceType: 'DiagnosticReport', resourceId: report.id, code: report.code, effectiveDate: report.effectiveDateTime })))
-  const profile = createHospitalAwareCdssPatientProfile({ patient: { id: 'synthetic', age: 70 }, conditions: [], encounters: [], observations: [], medications: [], allergies: [], carePlans: [], diagnosticReports: reports })
-  expect(profile.excludedClinicalRecordVariants).toEqual(selected.excluded)
-  expect(JSON.stringify(profile.facts)).not.toMatch(/echo-1|echo-2/)
-  expect(profile.facts.LVEF?.numericValue).toBeUndefined()
+  if (process.env.TEST_OPTIONAL_CARE === 'installed') {
+    const profile = createHospitalAwareCdssPatientProfile({ patient: { id: 'synthetic', age: 70 }, conditions: [], encounters: [], observations: [], medications: [], allergies: [], carePlans: [], diagnosticReports: reports })
+    expect(profile.excludedClinicalRecordVariants).toEqual(selected.excluded)
+    expect(JSON.stringify(profile.facts)).not.toMatch(/echo-1|echo-2/)
+    expect(profile.facts.LVEF?.numericValue).toBeUndefined()
+  }
   expect(reports).toHaveLength(3)
 })

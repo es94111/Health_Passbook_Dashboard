@@ -55,11 +55,11 @@ export interface UserCollectionSync<T> {
   remove: (userId: string, itemId: string) => Promise<boolean>
   subscribe: (userId: string, onUpdate: (items: T[]) => void) => Unsubscribe
   batchSave: (userId: string, items: T[]) => Promise<boolean>
-  applyChanges: (userId: string, upserts: T[], deleteIds: string[]) => Promise<boolean>
+  applyChanges: (userId: string, upserts: T[], deleteIds: string[], migrationId?: string) => Promise<boolean>
   replaceAll: (userId: string, items: T[]) => Promise<boolean>
 }
 
-const MAX_ATOMIC_WRITES = 500
+export const MAX_ATOMIC_WRITES = 500
 
 export function createUserCollectionSync<T, D extends DocumentData>(
   config: UserCollectionSyncConfig<T, D>
@@ -166,18 +166,16 @@ export function createUserCollectionSync<T, D extends DocumentData>(
         : // Don't use orderBy in Firestore - sort in memory to avoid index issues
           query(itemsRef)
 
-    let generation = 0
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      const current = ++generation
-      Promise.all(snapshot.docs.map(docSnap => decode(docSnap.id, docSnap.data() as D))).then(items => {
-        if (current !== generation) return
-        if (subscribeOrdering.mode === 'memory') items.sort(subscribeOrdering.compare)
-        onUpdate(items)
-      }).catch(error => console.error(`[${logLabel}] Error loading template content:`, error))
+    let active = true
+    const unsubscribe = onSnapshot(q, async (snapshot) => {
+      const items = await Promise.all(snapshot.docs.map(docSnap => decode(docSnap.id, docSnap.data() as D)))
+      if (!active) return
+      if (subscribeOrdering.mode === 'memory') items.sort(subscribeOrdering.compare)
+      onUpdate(items)
     }, (error) => {
       console.error(`[${logLabel}] Error in subscription:`, error)
     })
-    return () => { generation += 1; unsubscribe() }
+    return () => { active = false; unsubscribe() }
   }
 
   async function batchSave(userId: string, items: T[]): Promise<boolean> {
@@ -197,9 +195,11 @@ export function createUserCollectionSync<T, D extends DocumentData>(
    * upsert for the same id resolves to the upsert, matching the caller's final
    * local state.
    */
-  async function applyChanges(userId: string, upserts: T[], deleteIds: string[]): Promise<boolean> {
+  async function applyChanges(userId: string, upserts: T[], deleteIds: string[], migrationId?: string): Promise<boolean> {
     if (!db) return false
     const prepared: DocumentData[] = []
+    const preparedBodyIds = () => prepared.flatMap(data => isTemplateTextReference(data.textBody) ? [data.textBody.id] : [])
+    let importSent = false
     try {
       const upsertsById = new Map(upserts.map((item) => [getId(item), item]))
       const deletes = [...new Set(deleteIds)].filter((id) => !upsertsById.has(id))
@@ -213,7 +213,7 @@ export function createUserCollectionSync<T, D extends DocumentData>(
       const itemsRef = collection(db, 'users', userId, collectionName)
       const batch = writeBatch(db)
       const now = Timestamp.now()
-      const oldBodies = await oldBodyIds(userId, [...upsertsById.keys(), ...deletes])
+      const oldBodies = migrationId ? [] : await oldBodyIds(userId, [...upsertsById.keys(), ...deletes])
       // Bodies are written privately before the one atomic parent commit.
       for (const [id, item] of upsertsById) {
         const data = await encode(userId, item, now)
@@ -221,11 +221,19 @@ export function createUserCollectionSync<T, D extends DocumentData>(
         batch.set(doc(itemsRef, id), data)
       }
       deletes.forEach((id) => batch.delete(doc(itemsRef, id)))
-      await batch.commit()
-      await cleanBodies(oldBodies)
+      if (migrationId) {
+        importSent = true
+        const applied = await batch.commitChatTemplateImport(migrationId)
+        await cleanBodies(applied ? oldBodies : preparedBodyIds())
+      } else {
+        await batch.commit()
+        await cleanBodies(oldBodies)
+      }
       return true
     } catch (error) {
-      await cleanBodies(prepared.flatMap(data => isTemplateTextReference(data.textBody) ? [data.textBody.id] : []))
+      // A lost import response can mean the server committed the new pointers.
+      // Keep their bodies intact until the caller can retry the same marker.
+      if (!importSent) await cleanBodies(preparedBodyIds())
       console.error(`[${logLabel}] Error applying ${nounPlural} changes:`, error)
       return false
     }

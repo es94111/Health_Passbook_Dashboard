@@ -1,11 +1,13 @@
 // Chat Template Sync with Firestore
 import { Timestamp, type Unsubscribe } from './firestore-client'
-import { createUserCollectionSync } from './user-collection-sync'
+import { createUserCollectionSync, MAX_ATOMIC_WRITES } from './user-collection-sync'
 
 export type TemplateAudience = 'medical' | 'patient'
 
 export interface ChatTemplate {
   id: string
+  /** Account document identity when it differs from the template selection ID. */
+  documentId?: string
   sourcePromptKey?: string
   sourcePromptFingerprint?: string
   sourcePromptVersion?: number
@@ -39,9 +41,10 @@ const templateSync = createUserCollectionSync<ChatTemplate, FirestoreChatTemplat
   logLabel: 'Template Sync',
   nounSingular: 'template',
   nounPlural: 'templates',
-  getId: template => template.id,
+  getId: template => template.documentId ?? template.id,
   fromDoc: (id, data) => ({
-    id,
+    id: typeof data.id === 'string' && data.id ? data.id : id,
+    ...(typeof data.id === 'string' && data.id && data.id !== id ? { documentId: id } : {}),
     sourcePromptFingerprint: typeof data.sourcePromptFingerprint === "string" ? data.sourcePromptFingerprint : undefined,
     sourcePromptKey: typeof data.sourcePromptKey === "string" ? data.sourcePromptKey : undefined,
     sourcePromptVersion: Number.isSafeInteger(data.sourcePromptVersion) && (data.sourcePromptVersion as number) >= 1 ? data.sourcePromptVersion : undefined,
@@ -107,22 +110,45 @@ export function subscribeToChatTemplates(
   return templateSync.subscribe(userId, onUpdate)
 }
 
-/**
- * Batch save multiple chat templates (for migration)
- */
+/** Import guest templates as copies with stable IDs across retries. */
 export async function batchSaveChatTemplates(
   userId: string,
-  templates: ChatTemplate[]
+  templates: ChatTemplate[],
+  migrationId: string,
 ): Promise<boolean> {
-  return templateSync.batchSave(userId, templates)
+  const copies = templates.map((template, index) => ({
+    ...template,
+    id: `${migrationId}-${index + 1}`,
+    documentId: undefined,
+    // These are new copies, like the gallery's Save as copy action. A copy
+    // must not take over the identity of the account's existing gallery item.
+    sourcePromptKey: undefined,
+    sourcePromptFingerprint: undefined,
+    sourcePromptVersion: undefined,
+  }))
+  const encoder = new TextEncoder()
+  const send = (start: number, end: number) => templateSync.applyChanges(
+    userId, copies.slice(start, end), [], start === 0 ? migrationId : `${migrationId}-batch-${start}`,
+  )
+  let start = 0
+  let bytes = 0
+  for (const [index, copy] of copies.entries()) {
+    const length = encoder.encode(JSON.stringify(copy)).byteLength
+    // Leave space below the API's 2 MB limit for paths, timestamps and framing.
+    if (index > start && (index - start === MAX_ATOMIC_WRITES || bytes + length > 1_500_000)) {
+      if (!await send(start, index)) return false
+      start = index
+      bytes = 0
+    }
+    bytes += length
+  }
+  return copies.length === 0 || send(start, copies.length)
 }
 
-/**
- * Replace all chat templates (delete all existing, then save new ones)
- */
-export async function replaceAllChatTemplates(
+export async function applyChatTemplateChanges(
   userId: string,
-  templates: ChatTemplate[]
+  upserts: ChatTemplate[],
+  deleteIds: string[],
 ): Promise<boolean> {
-  return templateSync.replaceAll(userId, templates)
+  return templateSync.applyChanges(userId, upserts, deleteIds)
 }

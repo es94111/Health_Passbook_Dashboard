@@ -1,6 +1,8 @@
+import { installDeviceStorageCryptoFixtures } from '../../support/device-storage-crypto'
 import { toast } from 'sonner'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { TemplateRestore } from '@/src/shared/components/TemplateRestore'
+import { readDeviceTemplateData } from '@/src/shared/utils/template-device-storage'
 import { en } from '@/src/shared/i18n/locales/en'
 
 jest.mock('sonner', () => ({ toast: { success: jest.fn(), info: jest.fn(), error: jest.fn() } }))
@@ -21,6 +23,8 @@ function confirmRestore() {
   fireEvent.click(screen.getByRole('button', { name: s.templateRestoreTitle }))
   fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: s.templateRestoreTitle }))
 }
+installDeviceStorageCryptoFixtures()
+
 beforeEach(() => { localStorage.clear(); apply.mockReset().mockResolvedValue(true) })
 afterEach(() => jest.restoreAllMocks())
 
@@ -39,7 +43,8 @@ test('confirmation applies directly and backup survives remount and repeated res
   await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
   expect(apply).toHaveBeenCalledWith(defaults)
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-  expect(JSON.parse(localStorage.getItem(storageKey)!).items).toEqual(original)
+  expect(localStorage.getItem(storageKey)).not.toContain(original[0].content)
+  expect((await readDeviceTemplateData(storageKey))?.value).toEqual({ version: 1, items: original })
   first.unmount()
   render(view(defaults))
   await screen.findByRole('button', { name: s.templateRestoreRecover })
@@ -78,7 +83,8 @@ test('retains backup and offers retry in the confirmation on failed save', async
   render(view())
   confirmRestore()
   await screen.findByText(s.templateRestoreSaveError)
-  expect(JSON.parse(localStorage.getItem(storageKey)!).items).toEqual(original)
+  expect(localStorage.getItem(storageKey)).not.toContain(original[0].content)
+  expect((await readDeviceTemplateData(storageKey))?.value).toEqual({ version: 1, items: original })
   fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: s.templateRestoreTitle }))
   await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
   await waitFor(() => expect(toast.success).toHaveBeenLastCalledWith(s.templateRestoreSaved, { id: storageKey }))

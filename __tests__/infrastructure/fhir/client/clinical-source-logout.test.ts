@@ -1,4 +1,4 @@
-jest.mock('fhirclient', () => ({ __esModule: true, default: { oauth2: { ready: jest.fn() } } }))
+jest.mock('fhirclient/browser', () => ({ __esModule: true, default: { oauth2: { ready: jest.fn() } } }))
 import { fhirClient } from '@/src/infrastructure/fhir/client/fhir-client.service'
 import { FhirPatientRepository } from '@/src/infrastructure/fhir/repositories/patient.repository'
 import { FhirClinicalDataRepository } from '@/src/infrastructure/fhir/repositories/clinical-data.repository'
@@ -76,7 +76,7 @@ it('does not restore a SMART client when OAuth initialization completes after cl
   let started!: () => void
   const readyStarted = new Promise<void>(resolve => { started = resolve })
   const response = new Promise<any>(resolve => { finish = resolve })
-  const { default: FHIR } = jest.requireMock('fhirclient')
+  const { default: FHIR } = jest.requireMock('fhirclient/browser')
   FHIR.oauth2.ready.mockImplementation(async () => { started(); return response })
   const pending = fhirClient.getClient()
   await readyStarted
@@ -89,7 +89,7 @@ it('does not restore a SMART client when OAuth initialization completes after cl
 it('shares one cold-start OAuth client across parallel callers', async () => {
   fhirClient.clearClient()
   window.history.replaceState({}, '', '/?state=synthetic-singleflight')
-  const { default: FHIR } = jest.requireMock('fhirclient')
+  const { default: FHIR } = jest.requireMock('fhirclient/browser')
   FHIR.oauth2.ready.mockClear()
   FHIR.oauth2.ready.mockImplementation(async () => ({ state: { serverUrl: 'https://singleflight.example/fhir' } }))
   const clients = await Promise.all(Array.from({ length: 20 }, () => fhirClient.getClient()))

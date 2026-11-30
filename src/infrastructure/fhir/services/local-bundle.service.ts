@@ -11,6 +11,7 @@ import { getClinicalSourceNodePatientExclusionReason } from '@/src/core/services
 import { createClinicalSourceProjectionIds } from '@/src/core/services/clinical-source-projection'
 import { scopedImportedClinicalRecordVariant } from '@/src/core/services/clinical-record-variants'
 import { createClinicalRecordResolution, selectAutomaticClinicalRecordRows } from '@/src/core/services/clinical-record-resolution'
+import { generateId } from '@/src/shared/utils/id.utils'
 // LocalBundleService
 // Stores a FHIR Bundle and parses it into domain entities.
 // When a bundle is present, query hooks use it instead of the live FHIR server.
@@ -247,11 +248,7 @@ function bundleRecordKey(importId: string | null): string {
 }
 
 function migratedImportId(): string {
-  try {
-    return `local-${crypto.randomUUID()}`
-  } catch {
-    return `local-${Date.now()}-${Math.random().toString(36).slice(2)}`
-  }
+  return `local-${generateId()}`
 }
 
 function openDb(): Promise<IDBDatabase> {

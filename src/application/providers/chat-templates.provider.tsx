@@ -1,22 +1,25 @@
 "use client"
 
-import { createContext, useContext, useEffect, useMemo, useState, useRef, type ReactNode } from "react"
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useState, useRef, type ReactNode } from "react"
 import { useLanguage } from "./language.provider"
 import { useAudience, type Audience } from "./audience.provider"
 import { useAuth } from "@/src/application/providers/auth.provider"
 import {
   subscribeToChatTemplates,
   batchSaveChatTemplates,
-  replaceAllChatTemplates,
+  applyChatTemplateChanges,
 } from "@/src/infrastructure/firebase/template-sync"
+import { MAX_ATOMIC_WRITES } from "@/src/infrastructure/firebase/user-collection-sync"
 
 import { findGalleryTemplate } from "@/src/shared/utils/gallery-template.utils"
+import { encryptTemplateData, GUEST_TEMPLATES_STORAGE_KEY as STORAGE_KEY, readDeviceTemplateData, withGuestTemplateStorage } from "@/src/shared/utils/template-device-storage"
 
 type ChatTemplate = {
   sourcePromptKey?: string
   sourcePromptFingerprint?: string
   sourcePromptVersion?: number
   id: string
+  documentId?: string
   label: string
   content: string
   /** Optional "/shortcut" trigger keyword for the slash-template menu. */
@@ -28,13 +31,15 @@ type ChatTemplate = {
 type ChatTemplatesContextValue = {
   templates: ChatTemplate[]
   addTemplate: (initial?: Pick<ChatTemplate, "label" | "content" | "sourcePromptKey" | "sourcePromptFingerprint" | "sourcePromptVersion">) => string | null
-  updateTemplate: (id: string, patch: Partial<Omit<ChatTemplate, "id" | "audience">>) => void
+  updateTemplate: (id: string, patch: Partial<Omit<ChatTemplate, "id" | "audience" | "documentId">>) => void
   removeTemplate: (id: string) => void
   moveTemplate: (fromIndex: number, toIndex: number) => void
   applyTemplates: (templates: ChatTemplate[]) => Promise<boolean>
   saveTemplates: () => Promise<void>
   maxTemplates: number
   isSaving: boolean
+  isImporting: boolean
+  saveFailed: boolean
   isLoading: boolean
 }
 
@@ -294,7 +299,6 @@ const DEFAULT_TEMPLATES_ZH_PATIENT: Omit<ChatTemplate, "audience">[] = [
   },
 ]
 
-const STORAGE_KEY = "medical-chat-templates"
 // Sanity bound on the stored list (both audiences together). Never used to
 // drop templates a user already has — see MAX_TEMPLATES_PER_AUDIENCE.
 const MAX_TEMPLATES = 999
@@ -360,14 +364,225 @@ function getAllDefaults(language: 'en' | 'zh-TW'): ChatTemplate[] {
   ]
 }
 
+function sameTemplate(left: ChatTemplate, right: ChatTemplate) {
+  return left.id === right.id && left.audience === right.audience && left.order === right.order &&
+    left.label === right.label && left.content === right.content && left.shortcut === right.shortcut &&
+    left.sourcePromptKey === right.sourcePromptKey &&
+    left.sourcePromptFingerprint === right.sourcePromptFingerprint &&
+    left.sourcePromptVersion === right.sourcePromptVersion
+}
+
+function templateDocumentId(template: ChatTemplate) {
+  return template.documentId ?? template.id
+}
+
+function sameTemplateGroup(left: ChatTemplate, right: ChatTemplate) {
+  const sourceKey = left.sourcePromptKey?.trim()
+  return left.audience === right.audience && (left.id === right.id ||
+    Boolean(sourceKey && sourceKey === right.sourcePromptKey?.trim()))
+}
+
+function chatTemplateChanges(
+  persisted: ChatTemplate[],
+  next: ChatTemplate[],
+  audiences: ReadonlySet<Audience>,
+  language: 'en' | 'zh-TW',
+) {
+  const upserts: ChatTemplate[] = []
+  const deleteIds = new Set<string>()
+  const shadowDeleteIds = new Set<string>()
+  const applied = new Map<ChatTemplate, ChatTemplate>()
+  const reservedIds = new Set(persisted.map(templateDocumentId))
+  const visible = deduplicateChatTemplates(persisted).slice(0, MAX_TEMPLATES)
+  const visibleIds = new Set(visible.map(templateDocumentId))
+  for (const audience of audiences) {
+    const existing = visible.filter(template => template.audience === audience)
+    const intended = next.filter(template => template.audience === audience)
+    const defaults = getDefaultChatTemplates(language, audience)
+    if (existing.length === 0 && intended.length === defaults.length &&
+        intended.every(template => defaults.some(defaultTemplate => sameTemplate(template, defaultTemplate)))) {
+      continue
+    }
+    const removed = existing.filter(template => !intended.some(item => sameTemplateGroup(item, template)))
+    for (const template of persisted) {
+      // Remove known hidden duplicates of the removed visible group, even
+      // if a stale duplicate also reused the ID of another visible template.
+      if (removed.some(item => sameTemplateGroup(item, template))) {
+        const documentId = templateDocumentId(template)
+        if (!visibleIds.has(documentId)) shadowDeleteIds.add(documentId)
+        deleteIds.add(documentId)
+      }
+    }
+    const usedDocumentIds = new Set<string>()
+    const movedGroups: { previous: ChatTemplate; nextOrder: number }[] = []
+    for (const template of intended) {
+      const available = (item: ChatTemplate) => !usedDocumentIds.has(templateDocumentId(item))
+      const previous = existing.find(item => item.id === template.id && available(item)) ??
+        existing.find(item => sameTemplateGroup(item, template) && available(item))
+      const documentId = previous
+        ? templateDocumentId(previous)
+        : reservedIds.has(template.id) || defaults.some(item => item.id === template.id)
+          ? `chat:${audience}:${encodeURIComponent(template.id)}`
+          : template.id
+      const stored = documentId === template.id && template.documentId === undefined
+        ? template
+        : { ...template, documentId }
+      applied.set(template, stored)
+      usedDocumentIds.add(documentId)
+      if (previous && sameTemplate(template, previous)) continue
+      if (previous && stored.order > previous.order) {
+        movedGroups.push({ previous, nextOrder: stored.order })
+      }
+      reservedIds.add(documentId)
+      deleteIds.delete(documentId)
+      upserts.push(stored)
+    }
+    // A known shadow can become visible only when its representative moves
+    // later and the shadow can rank before it or tie its new position.
+    for (const template of persisted) {
+      const documentId = templateDocumentId(template)
+      if (!visibleIds.has(documentId) && !usedDocumentIds.has(documentId) && movedGroups.some(({ previous, nextOrder }) =>
+        sameTemplateGroup(previous, template) && template.order <= nextOrder)) {
+        shadowDeleteIds.add(documentId)
+        deleteIds.add(documentId)
+      }
+    }
+  }
+  return { upserts, deleteIds: [...deleteIds], shadowDeleteIds: [...shadowDeleteIds],
+    next: next.map(template => applied.get(template) ?? template) }
+}
+
 function templatesEqualDefaults(templates: ChatTemplate[], language: 'en' | 'zh-TW', audience: Audience): boolean {
   const defaults = getDefaultChatTemplates(language, audience)
   const current = templates.filter((t) => t.audience === audience).sort((a, b) => a.order - b.order)
   if (current.length !== defaults.length) return false
   return current.every((t, i) => {
     const d = defaults[i]
-    return d && t.id === d.id && t.label === d.label && t.content === d.content && t.shortcut === d.shortcut
+    return d && t.id === d.id && t.label === d.label && t.content === d.content &&
+      t.shortcut === d.shortcut && t.sourcePromptKey === d.sourcePromptKey &&
+      t.sourcePromptFingerprint === d.sourcePromptFingerprint &&
+      t.sourcePromptVersion === d.sourcePromptVersion
   })
+}
+
+function customTemplates(templates: ChatTemplate[], lang: 'en' | 'zh-TW') {
+  const medicalIsCustom = !templatesEqualDefaults(templates, lang, 'medical')
+  const patientIsCustom = !templatesEqualDefaults(templates, lang, 'patient')
+  return templates.filter(template => template.audience === 'medical' ? medicalIsCustom : patientIsCustom)
+}
+
+function mergeTemplateDefaults(templates: ChatTemplate[], lang: 'en' | 'zh-TW') {
+  const merged = templates.slice(0, MAX_TEMPLATES)
+  for (const audience of ['medical', 'patient'] as const) {
+    if (!merged.some(template => template.audience === audience)) {
+      merged.push(...getDefaultChatTemplates(lang, audience))
+    }
+  }
+  return merged
+}
+
+type TemplateOwner = { uid: string | undefined }
+type GuestMigrationClaim = { id: string; owner: string; items: ChatTemplate[] }
+type GuestTemplateStorage = { version: 2; draft: ChatTemplate[]; claims: GuestMigrationClaim[] }
+
+function sanitizeTemplates(values: unknown[]) {
+  return deduplicateChatTemplates(values
+    .map((entry, index): ChatTemplate | null => {
+      if (!entry || typeof entry !== "object") return null
+      const value = entry as Record<string, unknown>
+      return {
+        id: typeof value.id === "string" ? value.id : generateTemplateId(),
+        sourcePromptFingerprint: typeof value.sourcePromptFingerprint === "string" ? value.sourcePromptFingerprint : undefined,
+        sourcePromptKey: typeof value.sourcePromptKey === "string" ? value.sourcePromptKey : undefined,
+        sourcePromptVersion: typeof value.sourcePromptVersion === "number" && Number.isSafeInteger(value.sourcePromptVersion) && value.sourcePromptVersion >= 1 ? value.sourcePromptVersion : undefined,
+        label: typeof value.label === "string" ? value.label : "Untitled Template",
+        content: typeof value.content === "string" ? value.content : "",
+        shortcut: typeof value.shortcut === "string" ? value.shortcut : undefined,
+        order: typeof value.order === "number" ? value.order : index,
+        audience: value.audience === 'patient' ? 'patient' : 'medical',
+      }
+    })
+    .filter((template): template is ChatTemplate => template !== null),
+  ).slice(0, MAX_TEMPLATES)
+}
+
+async function readGuestStorage(): Promise<{ raw: string | null; state: GuestTemplateStorage }> {
+  const stored = await readDeviceTemplateData(STORAGE_KEY)
+  const value = stored?.value
+  const state: GuestTemplateStorage = { version: 2, draft: [], claims: [] }
+  if (value == null || Array.isArray(value)) {
+    if (Array.isArray(value)) state.draft = sanitizeTemplates(value)
+  } else if (typeof value === 'object') {
+    const record = value as Record<string, unknown>
+    if (record.version === 1 && typeof record.owner === 'string' && Array.isArray(record.items)) {
+      state.claims.push({ id: crypto.randomUUID(), owner: record.owner, items: sanitizeTemplates(record.items) })
+      return { raw: await writeGuestStorage(state, stored?.raw ?? null), state }
+    }
+    if (record.version !== 2 || !Array.isArray(record.draft) || !Array.isArray(record.claims)) {
+      throw new Error('Unsupported guest template storage')
+    }
+    state.draft = sanitizeTemplates(record.draft)
+    state.claims = record.claims.map((entry: Partial<GuestMigrationClaim> | null): GuestMigrationClaim => {
+      if (!entry || typeof entry.id !== 'string' || typeof entry.owner !== 'string' || !Array.isArray(entry.items)) {
+        throw new Error('Invalid guest template migration claim')
+      }
+      return { id: entry.id, owner: entry.owner, items: sanitizeTemplates(entry.items) }
+    })
+  } else {
+    throw new Error('Unsupported guest template storage')
+  }
+  return { raw: stored?.raw ?? null, state }
+}
+
+async function writeGuestStorage(state: GuestTemplateStorage, expected: string | null, canWrite = () => true): Promise<string | null> {
+  const next = state.claims.length ? state : state.draft
+  const encrypted = state.draft.length || state.claims.length
+    ? await encryptTemplateData(STORAGE_KEY, next)
+    : null
+  if (!canWrite()) throw new DOMException('Template owner changed', 'AbortError')
+  if (window.localStorage.getItem(STORAGE_KEY) !== expected) {
+    throw new Error('Guest template storage changed before saving')
+  }
+  if (encrypted) window.localStorage.setItem(STORAGE_KEY, encrypted)
+  else window.localStorage.removeItem(STORAGE_KEY)
+  return encrypted
+}
+
+let pendingGuestDraft: ChatTemplate[] | undefined
+const inFlightClaims = new Map<string, Promise<boolean>>()
+
+async function persistGuestDraft(draft: ChatTemplate[]) {
+  pendingGuestDraft = draft
+  const { state, raw } = await readGuestStorage()
+  await writeGuestStorage({ ...state, draft }, raw)
+  pendingGuestDraft = undefined
+}
+
+function migrateGuestClaim(claim: GuestMigrationClaim): Promise<boolean> {
+  const pending = inFlightClaims.get(claim.id)
+  if (pending) return pending
+
+  const upload = async () => {
+    if (!await batchSaveChatTemplates(claim.owner, claim.items, claim.id)) return false
+    await withGuestTemplateStorage(async () => {
+      const { state, raw } = await readGuestStorage()
+      const claims = state.claims.filter(entry => entry.id !== claim.id || entry.owner !== claim.owner)
+      if (claims.length !== state.claims.length) await writeGuestStorage({ ...state, claims }, raw)
+    })
+    return true
+  }
+  const migration = upload().catch((error) => {
+    console.warn("Failed to migrate local prompt templates", error)
+    return false
+  }).finally(() => { inFlightClaims.delete(claim.id) })
+  inFlightClaims.set(claim.id, migration)
+  return migration
+}
+
+async function migrateGuestClaims(claims: GuestMigrationClaim[], isCurrent: () => boolean) {
+  for (const claim of claims) {
+    if (!isCurrent() || !await migrateGuestClaim(claim)) return
+  }
 }
 
 export function ChatTemplatesProvider({ children }: { children: ReactNode }) {
@@ -375,190 +590,152 @@ export function ChatTemplatesProvider({ children }: { children: ReactNode }) {
   const { audience } = useAudience()
   const { user } = useAuth()
   const currentLang: 'en' | 'zh-TW' = locale === 'zh-TW' ? 'zh-TW' : 'en'
+  const uid = user?.uid
+  const owner = useMemo<TemplateOwner>(() => ({ uid }), [uid])
+  const activeOwner = useRef<TemplateOwner | undefined>(owner)
+  const readyOwner = useRef<TemplateOwner | undefined>(undefined)
+  const [snapshotOwner, setSnapshotOwner] = useState<TemplateOwner>()
+  const [loadedOwner, setLoadedOwner] = useState<TemplateOwner>()
+  const [savingOwner, setSavingOwner] = useState<TemplateOwner>()
+  const savingOwnerRef = useRef<TemplateOwner | undefined>(undefined)
+  const importingOwnerRef = useRef<TemplateOwner | undefined>(undefined)
+  const [importingOwner, setImportingOwner] = useState<TemplateOwner>()
+  const dirtyAudiences = useRef(new Set<Audience>())
+  const cloudBaseline = useRef<ChatTemplate[]>([])
+  const [failedSaveOwner, setFailedSaveOwner] = useState<TemplateOwner>()
+  const [allTemplates, setAllTemplates] = useState<ChatTemplate[]>(() => getAllDefaults(currentLang))
+  const allTemplatesRef = useRef(allTemplates)
+  const defaultsLanguageRef = useRef(currentLang)
+  const hasLoadedFromStorage = loadedOwner === owner
+  const isLoading = snapshotOwner !== owner
+  const isSaving = savingOwner === owner
+  const isImporting = importingOwner === owner
 
-  const [allTemplates, setAllTemplates] = useState<ChatTemplate[]>(() => getAllDefaults('en'))
-  const allTemplatesRef = useRef<ChatTemplate[]>(allTemplates)
-  const activeOwnerRef = useRef(user?.uid)
-  useEffect(() => { activeOwnerRef.current = user?.uid }, [user?.uid])
-  const [hasLoadedFromStorage, setHasLoadedFromStorage] = useState(false)
-  const [customByAudience, setCustomByAudience] = useState<Record<Audience, boolean>>({ medical: false, patient: false })
-  const [isSyncing, setIsSyncing] = useState(false)
-  const [isSaving, setIsSaving] = useState(false)
-  const [isLoading, setIsLoading] = useState(true)
+  useLayoutEffect(() => {
+    activeOwner.current = owner
+    dirtyAudiences.current.clear()
+    cloudBaseline.current = []
+    return () => {
+      activeOwner.current = undefined
+      readyOwner.current = undefined
+    }
+  }, [owner])
+
+  // Wait for earlier local writes before reading the guest draft. Claiming a
+  // draft and removing it from guest access are one encrypted storage write.
+  // Remote requests run outside the storage lock.
+  useEffect(() => {
+    if (hasLoadedFromStorage) return
+    let cancelled = false
+    const isCurrent = () => !cancelled && activeOwner.current === owner
+    const loadTemplates = async () => {
+      let draft: ChatTemplate[] = []
+      let claims: GuestMigrationClaim[] = []
+      try {
+        await withGuestTemplateStorage(async () => {
+          if (!isCurrent()) return
+          if (pendingGuestDraft) await persistGuestDraft(pendingGuestDraft)
+          const { state, raw } = await readGuestStorage()
+          if (!isCurrent()) return
+          const destination = owner.uid
+          if (!destination) {
+            draft = state.draft
+            return
+          }
+          if (state.draft.length > 0) {
+            const claim = { id: crypto.randomUUID(), owner: destination, items: state.draft }
+            const next = { ...state, draft: [], claims: [...state.claims, claim] }
+            if (!isCurrent()) return
+            await writeGuestStorage(next, raw, isCurrent)
+            claims = next.claims.filter(entry => entry.owner === destination)
+          } else {
+            claims = state.claims.filter(entry => entry.owner === destination)
+          }
+        })
+      } catch (error) {
+        if (isCurrent()) console.warn("Failed to load local prompt templates", error)
+      }
+      if (!isCurrent()) return
+      if (!owner.uid) {
+        defaultsLanguageRef.current = currentLang
+        const merged = mergeTemplateDefaults(draft, currentLang)
+        allTemplatesRef.current = merged
+        setAllTemplates(merged)
+        readyOwner.current = owner
+        setSnapshotOwner(owner)
+      }
+      if (claims.length > 0) {
+        importingOwnerRef.current = owner
+        setImportingOwner(owner)
+        void migrateGuestClaims(claims, () => activeOwner.current === owner).finally(() => {
+          if (importingOwnerRef.current === owner) {
+            importingOwnerRef.current = undefined
+            setImportingOwner(undefined)
+          }
+        })
+      }
+      setLoadedOwner(owner)
+    }
+    void loadTemplates()
+    return () => { cancelled = true }
+  }, [hasLoadedFromStorage, owner, currentLang])
 
   useEffect(() => {
-    allTemplatesRef.current = allTemplates
-  }, [allTemplates])
+    if (!owner.uid || !hasLoadedFromStorage || isSaving) return
+    let subscribed = true
+    const unsubscribe = subscribeToChatTemplates(owner.uid, (updated: ChatTemplate[]) => {
+      if (!subscribed || activeOwner.current !== owner ||
+          savingOwnerRef.current === owner || dirtyAudiences.current.size > 0) return
+      const accepted = deduplicateChatTemplates(updated).slice(0, MAX_TEMPLATES)
+      cloudBaseline.current = updated.map(template => ({ ...template }))
+      const merged = mergeTemplateDefaults(accepted, currentLang)
+      defaultsLanguageRef.current = currentLang
+      allTemplatesRef.current = merged
+      setAllTemplates(merged)
+      readyOwner.current = owner
+      setSnapshotOwner(owner)
+    })
+    return () => { subscribed = false; unsubscribe() }
+  }, [owner, hasLoadedFromStorage, isSaving, currentLang])
 
-  // Sanitize a raw template-like object into a ChatTemplate. Falls back missing audience to 'medical'.
-  const sanitizeTemplate = (entry: unknown, fallbackOrder: number): ChatTemplate | null => {
-    if (!entry || typeof entry !== "object") return null
-    const c = entry as Record<string, unknown>
-    const audienceValue: Audience = c.audience === 'patient' ? 'patient' : 'medical'
-    return {
-      id: typeof c.id === "string" ? c.id : generateTemplateId(),
-      sourcePromptFingerprint: typeof c.sourcePromptFingerprint === "string" ? c.sourcePromptFingerprint : undefined,
-      sourcePromptKey: typeof c.sourcePromptKey === "string" ? c.sourcePromptKey : undefined,
-      sourcePromptVersion: Number.isSafeInteger(c.sourcePromptVersion) && (c.sourcePromptVersion as number) >= 1 ? c.sourcePromptVersion as number : undefined,
-      label: typeof c.label === "string" ? c.label : "Untitled Template",
-      content: typeof c.content === "string" ? c.content : "",
-      shortcut: typeof c.shortcut === "string" ? c.shortcut : undefined,
-      order: typeof c.order === "number" ? c.order : fallbackOrder,
-      audience: audienceValue,
+  useEffect(() => {
+    if (isLoading || defaultsLanguageRef.current === currentLang) return
+    const previousLang = defaultsLanguageRef.current
+    defaultsLanguageRef.current = currentLang
+    const next = mergeTemplateDefaults(customTemplates(allTemplatesRef.current, previousLang), currentLang)
+    allTemplatesRef.current = next
+    setAllTemplates(next)
+  }, [currentLang, isLoading])
+
+  const templates = useMemo(
+    () => (isLoading ? getDefaultChatTemplates(currentLang, audience) : allTemplates
+      .filter((template) => template.audience === audience)
+      .sort((a, b) => a.order - b.order)),
+    [allTemplates, audience, currentLang, isLoading],
+  )
+
+  const canEdit = () => activeOwner.current === owner && readyOwner.current === owner &&
+    savingOwnerRef.current !== owner && importingOwnerRef.current !== owner && !isLoading
+
+  const updateSnapshot = (next: ChatTemplate[]) => {
+    allTemplatesRef.current = next
+    setAllTemplates(next)
+  }
+
+  const editSnapshot = (next: ChatTemplate[]) => {
+    updateSnapshot(next)
+    if (owner.uid) {
+      dirtyAudiences.current.add(audience)
+    } else {
+      const draft = customTemplates(next, currentLang)
+      void withGuestTemplateStorage(() => persistGuestDraft(draft)).catch(error => {
+        console.warn("Failed to persist prompt templates", error)
+      })
     }
   }
 
-  // Initial load (Firestore subscription or localStorage)
-  useEffect(() => {
-    if (typeof window === "undefined") return
-    if (hasLoadedFromStorage) return
-
-    const loadFromLocalStorage = () => {
-      try {
-        const stored = window.localStorage.getItem(STORAGE_KEY)
-        if (!stored) {
-          setAllTemplates(getAllDefaults(currentLang))
-          setCustomByAudience({ medical: false, patient: false })
-          return
-        }
-        const parsed = JSON.parse(stored)
-        if (!Array.isArray(parsed) || parsed.length === 0) {
-          setAllTemplates(getAllDefaults(currentLang))
-          setCustomByAudience({ medical: false, patient: false })
-          return
-        }
-        const sanitized = deduplicateChatTemplates(parsed
-          .map((e, i) => sanitizeTemplate(e, i))
-          .filter((t): t is ChatTemplate => t !== null)
-        ).slice(0, MAX_TEMPLATES)
-
-        // If sanitized covers only one audience, seed defaults for the other audience so the user
-        // still sees something when they switch.
-        const seen = new Set(sanitized.map((t) => t.audience))
-        const merged = [...sanitized]
-        const customMap: Record<Audience, boolean> = { medical: false, patient: false }
-        ;(['medical', 'patient'] as Audience[]).forEach((aud) => {
-          if (seen.has(aud)) {
-            customMap[aud] = !templatesEqualDefaults(sanitized, currentLang, aud)
-          } else {
-            merged.push(...getDefaultChatTemplates(currentLang, aud))
-          }
-        })
-        setAllTemplates(merged)
-        setCustomByAudience(customMap)
-      } catch (error) {
-        console.warn("Failed to load prompt templates from storage", error)
-        setAllTemplates(getAllDefaults(currentLang))
-      }
-    }
-
-    if (user?.uid) {
-      // Logged in: subscription will populate; mark migration path
-      const stored = window.localStorage.getItem(STORAGE_KEY)
-      if (stored) {
-        try {
-          const parsed = JSON.parse(stored)
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            const sanitized = deduplicateChatTemplates(parsed
-              .map((e, i) => sanitizeTemplate(e, i))
-              .filter((t): t is ChatTemplate => t !== null)
-            ).slice(0, MAX_TEMPLATES)
-            if (sanitized.length > 0) {
-              batchSaveChatTemplates(user.uid, sanitized).catch((err) => {
-                console.warn('[Chat Templates] Migration to Firestore failed', err)
-              })
-              window.localStorage.removeItem(STORAGE_KEY)
-            }
-          }
-        } catch (err) {
-          console.warn('[Chat Templates] Failed to parse localStorage for migration', err)
-        }
-      }
-    } else {
-      loadFromLocalStorage()
-    }
-
-    // Marks completion of the one-time browser/Firestore migration above.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setHasLoadedFromStorage(true)
-  }, [hasLoadedFromStorage, user?.uid, currentLang])
-
-  // Firestore subscription for logged-in users
-  useEffect(() => {
-    if (!user?.uid || !hasLoadedFromStorage) return
-
-    const unsubscribe = subscribeToChatTemplates(user.uid, (updated: ChatTemplate[]) => {
-      if (isSyncing) return
-      const uniqueUpdated = deduplicateChatTemplates(updated)
-      if (uniqueUpdated.length === 0) {
-        setAllTemplates(getAllDefaults(currentLang))
-        setCustomByAudience({ medical: false, patient: false })
-      } else {
-        const seen = new Set(uniqueUpdated.map((t) => t.audience))
-        const merged: ChatTemplate[] = [...uniqueUpdated.slice(0, MAX_TEMPLATES)]
-        const customMap: Record<Audience, boolean> = { medical: false, patient: false }
-        ;(['medical', 'patient'] as Audience[]).forEach((aud) => {
-          if (seen.has(aud)) {
-            customMap[aud] = !templatesEqualDefaults(uniqueUpdated, currentLang, aud)
-          } else {
-            merged.push(...getDefaultChatTemplates(currentLang, aud))
-          }
-        })
-        setAllTemplates(merged)
-        setCustomByAudience(customMap)
-      }
-      setIsLoading(false)
-    })
-
-    return () => unsubscribe()
-  }, [user?.uid, hasLoadedFromStorage, isSyncing, currentLang])
-
-  const defaultsLanguageRef = useRef(currentLang)
-
-  // When language changes, swap defaults for any audience that's not customized
-  useEffect(() => {
-    if (!hasLoadedFromStorage || defaultsLanguageRef.current === currentLang) return
-    defaultsLanguageRef.current = currentLang
-    // Language is external preference state; replace only bundled defaults
-    // while preserving each audience's customized templates.
-    setAllTemplates((prev) => {
-      const next = prev.filter((t) => customByAudience[t.audience])
-      ;(['medical', 'patient'] as Audience[]).forEach((aud) => {
-        if (!customByAudience[aud]) {
-          next.push(...getDefaultChatTemplates(currentLang, aud))
-        }
-      })
-      return next
-    })
-  }, [currentLang, customByAudience, hasLoadedFromStorage])
-
-  // Persist to localStorage for non-logged-in users
-  useEffect(() => {
-    if (typeof window === "undefined") return
-    if (!hasLoadedFromStorage) return
-    if (user?.uid) return
-
-    try {
-      const allDefault = (['medical', 'patient'] as Audience[]).every(
-        (aud) => !customByAudience[aud] || templatesEqualDefaults(allTemplates, currentLang, aud),
-      )
-      if (allDefault) {
-        window.localStorage.removeItem(STORAGE_KEY)
-      } else {
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(allTemplates))
-      }
-    } catch (error) {
-      console.warn("Failed to persist prompt templates", error)
-    }
-  }, [allTemplates, customByAudience, hasLoadedFromStorage, currentLang, user?.uid])
-
-  const templates = useMemo(
-    () => allTemplates.filter((t) => t.audience === audience).sort((a, b) => a.order - b.order),
-    [allTemplates, audience],
-  )
-
   const addTemplate = (initial?: Pick<ChatTemplate, "label" | "content" | "sourcePromptKey" | "sourcePromptFingerprint" | "sourcePromptVersion">) => {
-    if (!hasLoadedFromStorage || (user?.uid && isLoading)) return null
+    if (!canEdit()) return null
     const current = allTemplatesRef.current
     const audienceTemplates = current.filter(t => t.audience === audience)
     if (initial?.sourcePromptKey) {
@@ -566,15 +743,13 @@ export function ChatTemplatesProvider({ children }: { children: ReactNode }) {
         t => t.label === initial.label && t.content === initial.content)
       if (existing) {
         const next = current.map(t => t === existing ? { ...t, sourcePromptKey: initial.sourcePromptKey, sourcePromptFingerprint: existing.sourcePromptFingerprint ?? initial.sourcePromptFingerprint, sourcePromptVersion: existing.sourcePromptVersion ?? initial.sourcePromptVersion } : t)
-        allTemplatesRef.current = next
-        setAllTemplates(next)
-        setCustomByAudience(prev => ({ ...prev, [audience]: true }))
+        editSnapshot(next)
         return existing.id
       }
     }
     const audienceCount = audienceTemplates.length
     if (audienceCount >= MAX_TEMPLATES_PER_AUDIENCE) return null
-    const nextOrder = audienceCount
+    const nextOrder = Math.max(-1, ...audienceTemplates.map(template => template.order)) + 1
     const newTemplate: ChatTemplate = {
       id: generateTemplateId(),
       label: initial?.label ?? "New Prompt Template",
@@ -585,96 +760,134 @@ export function ChatTemplatesProvider({ children }: { children: ReactNode }) {
       order: nextOrder,
       audience,
     }
-    const next = [...current, newTemplate]
-    allTemplatesRef.current = next
-    setAllTemplates(next)
-    setCustomByAudience((prev) => ({ ...prev, [audience]: true }))
+    editSnapshot([...current, newTemplate])
     return newTemplate.id
   }
 
-  const updateTemplate = (id: string, patch: Partial<Omit<ChatTemplate, "id" | "audience">>) => {
-    const next = allTemplatesRef.current.map(t => t.id === id ? { ...t, ...patch, id, audience: t.audience } : t)
-    allTemplatesRef.current = next
-    setAllTemplates(next)
-    setCustomByAudience((prev) => ({ ...prev, [audience]: true }))
+  const updateTemplate = (id: string, patch: Partial<Omit<ChatTemplate, "id" | "audience" | "documentId">>) => {
+    if (!canEdit()) return
+    editSnapshot(allTemplatesRef.current.map(template => template.id === id && template.audience === audience
+      ? { ...template, ...patch, id, audience } : template))
   }
 
   const removeTemplate = (id: string) => {
-    setAllTemplates((prev) => {
-      const targetAudience = prev.find((t) => t.id === id)?.audience
-      if (!targetAudience) return prev
-      const audienceCount = prev.filter((t) => t.audience === targetAudience).length
-      if (audienceCount <= 1) return prev // Keep at least one per audience
-      return prev.filter((t) => t.id !== id)
-    })
-    setCustomByAudience((prev) => ({ ...prev, [audience]: true }))
+    if (!canEdit()) return
+    const previous = allTemplatesRef.current
+    if (previous.filter(template => template.audience === audience).length <= 1) return
+    editSnapshot(previous.filter(template => template.id !== id || template.audience !== audience))
   }
 
   const moveTemplate = (fromIndex: number, toIndex: number) => {
-    setAllTemplates((prev) => {
-      const filtered = prev.filter((t) => t.audience === audience).sort((a, b) => a.order - b.order)
-      if (fromIndex < 0 || toIndex < 0 || fromIndex >= filtered.length || toIndex >= filtered.length) return prev
-      const reordered = [...filtered]
-      const [moved] = reordered.splice(fromIndex, 1)
-      reordered.splice(toIndex, 0, moved)
-      const orderById = new Map(reordered.map((t, i) => [t.id, i]))
-      return prev.map((t) =>
-        t.audience === audience ? { ...t, order: orderById.get(t.id) ?? t.order } : t,
-      )
+    if (!canEdit()) return
+    const previous = allTemplatesRef.current
+    const reordered = previous.filter(template => template.audience === audience).sort((a, b) => a.order - b.order)
+    if (fromIndex < 0 || toIndex < 0 || fromIndex >= reordered.length || toIndex >= reordered.length) return
+    const [moved] = reordered.splice(fromIndex, 1)
+    reordered.splice(toIndex, 0, moved)
+    const orderById = new Map(reordered.map((template, order) => [template.id, order]))
+    editSnapshot(previous.map(template => template.audience === audience
+      ? { ...template, order: orderById.get(template.id) ?? template.order }
+      : template))
+  }
+
+  const beginSave = () => {
+    savingOwnerRef.current = owner
+    setSavingOwner(owner)
+  }
+
+  const finishSave = () => {
+    if (savingOwnerRef.current === owner) {
+      savingOwnerRef.current = undefined
+      setSavingOwner(undefined)
+    }
+  }
+
+  const saveCloudChanges = async (userId: string, next: ChatTemplate[], audiences: ReadonlySet<Audience>) => {
+    const changes = chatTemplateChanges(cloudBaseline.current, next, audiences, currentLang)
+    const excess = Math.max(0, changes.upserts.length + changes.deleteIds.length - MAX_ATOMIC_WRITES)
+    const preclean = changes.shadowDeleteIds.filter(id => changes.deleteIds.includes(id)).slice(0, excess)
+    if (preclean.length < excess) return false
+    // Only duplicates already hidden by the unchanged canonical position may
+    // be committed separately. Keep the visible changes in one final write.
+    for (let offset = 0; offset < preclean.length; offset += MAX_ATOMIC_WRITES) {
+      const batch = preclean.slice(offset, offset + MAX_ATOMIC_WRITES)
+      if (activeOwner.current !== owner || !await applyChatTemplateChanges(userId, [], batch) ||
+          activeOwner.current !== owner) return false
+      const removed = new Set(batch)
+      cloudBaseline.current = cloudBaseline.current.filter(template => !removed.has(templateDocumentId(template)))
+    }
+
+    const precleaned = new Set(preclean)
+    const finalDeletes = changes.deleteIds.filter(id => !precleaned.has(id))
+    if ((changes.upserts.length || finalDeletes.length) &&
+        !await applyChatTemplateChanges(userId, changes.upserts, finalDeletes)) return false
+    if (activeOwner.current !== owner) return false
+
+    const deleted = new Set(finalDeletes)
+    const pendingUpserts = new Map(changes.upserts.map(template => [templateDocumentId(template), template]))
+    const merged = cloudBaseline.current.flatMap(template => {
+      const documentId = templateDocumentId(template)
+      if (deleted.has(documentId)) return []
+      const updated = pendingUpserts.get(documentId)
+      pendingUpserts.delete(documentId)
+      return [updated ?? template]
     })
-    setCustomByAudience((prev) => ({ ...prev, [audience]: true }))
+    // Preserve the accepted snapshot's tie order when replacing an existing row.
+    cloudBaseline.current = [...merged, ...pendingUpserts.values()].sort((a, b) => a.order - b.order)
+    for (const audience of audiences) dirtyAudiences.current.delete(audience)
+    updateSnapshot(changes.next)
+    return true
   }
 
   // Called after restore confirmation or an explicit recovery action.
   const applyTemplates = async (replacement: ChatTemplate[]): Promise<boolean> => {
-    if (isSaving || !hasLoadedFromStorage || (isLoading && user?.uid)) return false
+    if (!canEdit()) return false
     const next = deduplicateChatTemplates([
       ...allTemplatesRef.current.filter(template => template.audience !== audience),
       ...replacement.map((template, order) => ({ ...template, audience, order })),
     ])
-    setIsSaving(true)
-    setIsSyncing(true)
+    beginSave()
     try {
-      if (user?.uid) {
-        if (!await replaceAllChatTemplates(user.uid, next)) return false
+      if (owner.uid) {
+        const saved = await saveCloudChanges(owner.uid, next, new Set([audience]))
+        if (saved && dirtyAudiences.current.size === 0) setFailedSaveOwner(undefined)
+        return saved
       } else {
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
+        const draft = customTemplates(next, currentLang)
+        await withGuestTemplateStorage(async () => {
+          const previousDraft = pendingGuestDraft
+          try {
+            await persistGuestDraft(draft)
+          } catch (error) {
+            pendingGuestDraft = previousDraft
+            throw error
+          }
+        })
       }
-      if (activeOwnerRef.current !== user?.uid) return false
-      allTemplatesRef.current = next
-      setAllTemplates(next)
-      setCustomByAudience(previous => ({ ...previous, [audience]: !templatesEqualDefaults(next, currentLang, audience) }))
+      if (activeOwner.current !== owner) return false
+      setFailedSaveOwner(undefined)
+      updateSnapshot(next)
       return true
     } catch {
       return false
     } finally {
-      setIsSaving(false)
-      setIsSyncing(false)
+      finishSave()
     }
   }
 
   const saveTemplates = async () => {
-    if (!user?.uid) return
-    setIsSaving(true)
-    setIsSyncing(true)
+    if (!owner.uid || !canEdit()) return
+    beginSave()
+    setFailedSaveOwner(undefined)
     try {
       const current = deduplicateChatTemplates(allTemplatesRef.current)
-      // Renumber order within each audience to keep it tight
-      const byAudience = new Map<Audience, ChatTemplate[]>()
-      current.forEach((t) => {
-        if (!byAudience.has(t.audience)) byAudience.set(t.audience, [])
-        byAudience.get(t.audience)!.push(t)
-      })
-      const renumbered: ChatTemplate[] = []
-      byAudience.forEach((arr) => {
-        arr.sort((a, b) => a.order - b.order).forEach((t, i) => renumbered.push({ ...t, order: i }))
-      })
-      await replaceAllChatTemplates(user.uid, renumbered)
+      if (!await saveCloudChanges(owner.uid, current, new Set(dirtyAudiences.current)) &&
+          activeOwner.current === owner) setFailedSaveOwner(owner)
     } catch (error) {
+      if (activeOwner.current === owner) setFailedSaveOwner(owner)
       console.error('[Chat Templates] Save failed:', error)
     } finally {
-      setIsSaving(false)
-      setIsSyncing(false)
+      finishSave()
     }
   }
 
@@ -688,7 +901,9 @@ export function ChatTemplatesProvider({ children }: { children: ReactNode }) {
     saveTemplates,
     maxTemplates: MAX_TEMPLATES_PER_AUDIENCE,
     isSaving,
-    isLoading: user?.uid ? isLoading : !hasLoadedFromStorage,
+    isImporting,
+    saveFailed: failedSaveOwner === owner,
+    isLoading,
   }
 
   return <ChatTemplatesContext.Provider value={value}>{children}</ChatTemplatesContext.Provider>

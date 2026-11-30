@@ -20,11 +20,12 @@
  * stays in the hook's event handler.
  */
 
-import { streamText, stepCountIs, type LanguageModel, type ModelMessage, type StopCondition, type ToolSet } from "ai"
+import { streamText, stepCountIs, type LanguageModel, type StopCondition, type ToolSet } from "ai"
 import { intranetMaxRetries } from '../interceptors/intranet-fetch'
 import { processAgentStreamUseCase } from "@/src/core/use-cases/agent/process-agent-stream.use-case"
 import { getToolDisplayName } from "@/src/shared/constants/agent-tool-names.constants"
 import { withIdleTimeout } from "@/src/infrastructure/ai/streaming/stream-idle-timeout"
+import { toAiSdkPrompt } from "../utils/to-ai-sdk-prompt"
 
 /** Bound extra recovery evidence across all tool calls in one agent turn. */
 export function createObservationRecoveryBudget(maxCharacters = 16_000) {
@@ -314,7 +315,7 @@ _${note}_` : text
     const result = await streamText({
       model,
       maxRetries: intranetMaxRetries(model),
-      messages: messages as ModelMessage[],
+      ...toAiSdkPrompt(messages),
       tools,
       stopWhen: [
         stepCountIs(MAX_TOOL_STEPS),
@@ -451,7 +452,7 @@ _${note}_` : text
         const followUpResult = await streamText({
           model,
           maxRetries: intranetMaxRetries(model),
-          messages: followUpMessages as ModelMessage[],
+          ...toAiSdkPrompt(followUpMessages),
           tools: canContinueTools ? tools : undefined,
           stopWhen: [stepCountIs(Math.max(1, remainingSteps)), (context) => {
             if (!repeatStop(context)) return false
@@ -540,7 +541,7 @@ _${note}_` : text
       const finalResult = await streamText({
         model,
         maxRetries: intranetMaxRetries(model),
-        messages: finalMessages as ModelMessage[],
+        ...toAiSdkPrompt(finalMessages),
         ...reasoningOptions,
         abortSignal: abortController.signal,
       })

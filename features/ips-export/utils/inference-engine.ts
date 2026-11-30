@@ -21,6 +21,7 @@ import type {
   ObservationEntity,
 } from '@/src/core/entities/clinical-data.entity'
 import type { AiMessage } from '@/src/core/entities/ai.entity'
+import { stripHtmlToText } from '@/src/core/utils/clinical-documents.utils'
 import { decodeBase64Utf8 } from '@/src/shared/utils/base64.utils'
 import { checkReferenceRangeAbnormal } from '@voho0000/clinical-lab-normalization/interpretation'
 import { isChronicPrescription } from '@/src/shared/utils/fhir-display-helpers'
@@ -103,20 +104,6 @@ export interface EvidenceDigest {
   chronicMeds: DigestChronicMed[]
   dischargeExcerpts: DigestDischargeExcerpt[]
   abnormalLabs: DigestAbnormalLab[]
-}
-
-/** Strip HTML tags + collapse whitespace from a decoded narrative. */
-function stripHtml(html: string): string {
-  return html
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/\s+/g, ' ')
-    .trim()
 }
 
 /**
@@ -230,7 +217,7 @@ export function buildEvidenceDigest(
     if (!isDischargeSummary(doc)) continue
     const base64 = doc.content?.find((c) => c.attachment?.data)?.attachment?.data
     const decoded = decodeBase64Utf8(base64)
-    const text = stripHtml(decoded)
+    const text = stripHtmlToText(decoded, 'compact')
     if (!text) continue
     const { text: clipped, truncated } = headTailTruncate(text, maxDischargeChars)
     dischargeExcerpts.push({
@@ -243,7 +230,7 @@ export function buildEvidenceDigest(
   }
   for (const comp of data.compositions ?? []) {
     const sectionText = (comp.section ?? [])
-      .map((s) => stripHtml(s.text?.div ?? ''))
+      .map((s) => stripHtmlToText(s.text?.div ?? '', 'compact'))
       .filter(Boolean)
       .join('\n')
     if (!sectionText) continue

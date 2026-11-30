@@ -24,6 +24,7 @@ import {
 import type { OpenAiCompatibleConfig } from "@/src/shared/types/openai-compatible.types"
 import { isOpenAiCompatibleRuntimeReady } from "@/src/shared/utils/openai-compatible.utils"
 import type { AiProviderFactory } from "../factories/ai-provider.factory"
+import { toAiSdkPrompt } from "../utils/to-ai-sdk-prompt"
 import { OPENAI_COMPATIBLE_QUERY_TIMEOUT_MS } from "../services/openai-compatible.service"
 import { AiError, AiErrorCode } from "@/src/core/errors"
 import {
@@ -114,7 +115,7 @@ export class AiSdkStreamAdapter {
     const result = streamText({
       model,
       maxRetries: intranetMaxRetries(model),
-      messages: this.toSdkMessages(config.messages),
+      ...toAiSdkPrompt(this.toSdkMessages(config.messages)),
       abortSignal: controller.signal,
       ...(temperature !== undefined ? { temperature } : {}),
       ...(config.maxTokens !== undefined ? { maxOutputTokens: config.maxTokens } : {}),

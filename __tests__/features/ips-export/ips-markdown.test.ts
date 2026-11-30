@@ -32,6 +32,18 @@ const PATIENT: PatientEntity = {
 }
 
 describe('buildIpsMarkdown', () => {
+  it('escapes backslashes and pipes in a clinical table cell', () => {
+    const data = emptyCollection()
+    data.conditions = [{
+      id: 'single',
+      clinicalStatus: 'active',
+      code: { text: String.raw`A\B\|C` },
+    }]
+
+    const md = buildIpsMarkdown({ patient: PATIENT, data })
+    expect(md).toContain(String.raw`| A\\B\\\|C |`)
+  })
+
   it('renders a deterministic Markdown companion summary from curated IPS data', () => {
     const data = emptyCollection()
     data.conditions = [

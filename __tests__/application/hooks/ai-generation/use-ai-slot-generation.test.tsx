@@ -114,7 +114,7 @@ jest.mock('@/src/core/use-cases/medical-summary/generate-medical-summary.use-cas
   scopeDocumentSources: (catalog: unknown) => catalog,
 }))
 
-describe('useAiSlotGeneration demo snapshot', () => {
+describe('useAiSlotGeneration', () => {
   beforeEach(() => {
     jest.clearAllMocks()
     useProgressiveImportStore.setState({ current: null, pendingRunId: null, stoppedRuns: {} })
@@ -479,10 +479,9 @@ describe('useAiSlotGeneration demo snapshot', () => {
     expect(result.current.result).toEqual({ headline: 'fits corrected window' })
   })
 
-  it('presents the audited snapshot without filing it under another model preference', async () => {
+  it('runs the available selected model and stores the live result in its own slot', async () => {
     const store = createAiResultStore<{ headline: string }>()
     const run = jest.fn(async () => ({ headline: 'live AI result' }))
-    const demoSeed = jest.fn(() => ({ headline: 'pre-generated demo result' }))
 
     const { result } = renderHook(() => useAiSlotGeneration({
       defaultModelId: 'gemini-3.1-flash-lite',
@@ -493,19 +492,17 @@ describe('useAiSlotGeneration demo snapshot', () => {
       cacheKeyFor: (slotKey) => `test:${slotKey}`,
       cacheMaxAgeMs: 60_000,
       run,
-      demoSeed,
     }))
 
     await waitFor(() => {
       expect(result.current.resolvedModelId).toBe('gpt-5.6-terra')
-      expect(result.current.result).toEqual({ headline: 'pre-generated demo result' })
+      expect(result.current.result).toEqual({ headline: 'live AI result' })
     })
-    expect(store.getState().byKey[result.current.slotKey]).toBeUndefined()
-    expect(demoSeed).toHaveBeenCalledTimes(1)
-    expect(run).not.toHaveBeenCalled()
+    expect(store.getState().byKey[result.current.slotKey]?.headline).toBe('live AI result')
+    expect(run).toHaveBeenCalledTimes(1)
   })
 
-  it('restores each model version, uses the current result for empty slots, and keeps demo ownership canonical', async () => {
+  it('restores each model version and retains the current result for empty slots', async () => {
     mockOpenAiCompatible = {
       enabled: true,
       baseUrl: 'https://hospital.example/v1',
@@ -528,35 +525,25 @@ describe('useAiSlotGeneration demo snapshot', () => {
         generation: { modelId: ctx.modelId },
       }
     })
-    const demoSeed = jest.fn(() => ({
-      headline: 'pre-generated demo result',
-      generation: { modelId: 'gemini-3.1-flash-lite' },
-    }))
-
     const { result, rerender } = renderHook(
       ({ selectedModelId }: { selectedModelId: string }) => useAiSlotGeneration({
         defaultModelId: 'gemini-3.1-flash-lite',
         selectedModelId,
-        autoRunEnabled: true,
+        autoRunEnabled: false,
         requireDataReadyToGenerate: true,
         store,
         cacheKeyFor: (slotKey) => `test:${slotKey}`,
         cacheMaxAgeMs: 60_000,
         run,
-        demoSeed,
         resultModelId: (candidate) => candidate.generation?.modelId,
         retainResultOnModelChange: true,
       }),
       { initialProps: { selectedModelId: CUSTOM_OPENAI_MODEL_ID as string } },
     )
 
-    await waitFor(() => {
-      expect(result.current.result?.headline).toBe('pre-generated demo result')
-    })
+    await waitFor(() => expect(result.current.isHydrated).toBe(true))
     const customSlotKey = result.current.slotKey
-    // Flash-Lite's bundled result may fill an initially blank screen, but it
-    // is not a custom-model result and must not pollute that slot.
-    expect(store.getState().byKey[customSlotKey]).toBeUndefined()
+    expect(result.current.result).toBeUndefined()
 
     await act(async () => result.current.generate())
     await waitFor(() => {
@@ -572,7 +559,8 @@ describe('useAiSlotGeneration demo snapshot', () => {
     previewSlotParts[3] = 'gemini-3-flash-preview'
     act(() => {
       store.getState().setResult(previewSlotParts.join('::'), {
-        headline: 'old Flash-Lite snapshot in preview slot',
+        headline: 'older result filed under the preview slot',
+        generation: { modelId: 'gemini-3.1-flash-lite' },
       })
     })
 
@@ -585,7 +573,6 @@ describe('useAiSlotGeneration demo snapshot', () => {
     expect(result.current.result?.headline).toBe(
       `live result from ${CUSTOM_OPENAI_MODEL_ID}`,
     )
-    expect(demoSeed).toHaveBeenCalledTimes(1)
     expect(run).toHaveBeenCalledTimes(1)
 
     await act(async () => result.current.generate())
@@ -603,19 +590,6 @@ describe('useAiSlotGeneration demo snapshot', () => {
     }))
     expect(result.current.result?.headline).toBe('live result from gemini-3-flash-preview')
     expect(result.current.error).toBeNull()
-    expect(demoSeed).toHaveBeenCalledTimes(1)
-
-    // The canonical Flash-Lite slot is empty so the audited demo version is
-    // installed there after hydration and immediately becomes visible.
-    rerender({ selectedModelId: 'gemini-3.1-flash-lite' })
-    await waitFor(() => {
-      expect(result.current.resolvedModelId).toBe('gemini-3.1-flash-lite')
-      expect(result.current.result?.headline).toBe('pre-generated demo result')
-      expect(result.current.result?.generation?.modelId).toBe('gemini-3.1-flash-lite')
-    })
-    expect(store.getState().byKey[result.current.slotKey]?.headline).toBe(
-      'pre-generated demo result',
-    )
 
     // Switching back restores the custom model's own last successful result;
     // no regeneration is required and provenance follows the displayed data.
@@ -627,7 +601,6 @@ describe('useAiSlotGeneration demo snapshot', () => {
       )
       expect(result.current.result?.generation?.modelId).toBe(CUSTOM_OPENAI_MODEL_ID)
     })
-    expect(demoSeed).toHaveBeenCalledTimes(2)
   })
 
   it('keeps the current version visible until the selected model cache finishes restoring', async () => {
@@ -1343,11 +1316,10 @@ describe('useAiSlotGeneration demo snapshot', () => {
     expect(result.current.result).toEqual({ headline: 'new manual result' })
   })
 
-  it('waits for the demo catalog instead of auto-running AI against transient empty data', async () => {
-    mockClinicalData = { isLoading: false, error: null, encounters: [] }
+  it('waits for clinical data instead of auto-running against an in-flight query', async () => {
+    mockClinicalData = { isLoading: false, isFetching: true, error: null, encounters: [] }
     const store = createAiResultStore<{ headline: string }>()
-    const run = jest.fn(async () => ({ headline: 'live AI result from empty data' }))
-    const demoSeed = jest.fn(() => ({ headline: 'pre-generated demo result' }))
+    const run = jest.fn(async () => ({ headline: 'live AI result from loaded data' }))
 
     const { result, rerender } = renderHook(() => useAiSlotGeneration({
       defaultModelId: 'gemini-3.1-flash-lite',
@@ -1358,7 +1330,6 @@ describe('useAiSlotGeneration demo snapshot', () => {
       cacheKeyFor: (slotKey) => `test:${slotKey}`,
       cacheMaxAgeMs: 60_000,
       run,
-      demoSeed,
     }))
 
     await waitFor(() => expect(result.current.isHydrated).toBe(true))
@@ -1374,17 +1345,16 @@ describe('useAiSlotGeneration demo snapshot', () => {
     rerender()
 
     await waitFor(() => {
-      expect(result.current.result).toEqual({ headline: 'pre-generated demo result' })
+      expect(result.current.result).toEqual({ headline: 'live AI result from loaded data' })
     })
-    expect(run).not.toHaveBeenCalled()
+    expect(run).toHaveBeenCalledTimes(1)
   })
 
   it('does not restart AI for the previous patient while a bundle switch is in progress', async () => {
     mockPatientId = 'local-patient'
     mockCachedResult = { headline: 'existing local result' }
     const store = createAiResultStore<{ headline: string }>()
-    const run = jest.fn(async () => ({ headline: 'unexpected live AI result' }))
-    const demoSeed = jest.fn(() => ({ headline: 'pre-generated demo result' }))
+    const run = jest.fn(async () => ({ headline: 'live result for the new patient' }))
 
     const { result, rerender } = renderHook(() => useAiSlotGeneration({
       defaultModelId: 'gemini-3.1-flash-lite',
@@ -1395,7 +1365,6 @@ describe('useAiSlotGeneration demo snapshot', () => {
       cacheKeyFor: (slotKey) => `test:${slotKey}`,
       cacheMaxAgeMs: 60_000,
       run,
-      demoSeed,
     }))
 
     await waitFor(() => {
@@ -1409,7 +1378,7 @@ describe('useAiSlotGeneration demo snapshot', () => {
     expect(run).not.toHaveBeenCalled()
 
     mockCachedResult = null
-    mockPatientId = 'demo-patient-1'
+    mockPatientId = 'imported-patient'
     mockClinicalData = {
       isLoading: false,
       error: null,
@@ -1417,10 +1386,13 @@ describe('useAiSlotGeneration demo snapshot', () => {
     }
     rerender()
 
-    await waitFor(() => {
-      expect(result.current.result).toEqual({ headline: 'pre-generated demo result' })
-    })
     expect(run).not.toHaveBeenCalled()
+    act(() => window.dispatchEvent(new Event(BUNDLE_CHANGE_SETTLED_EVENT)))
+
+    await waitFor(() => {
+      expect(result.current.result).toEqual({ headline: 'live result for the new patient' })
+    })
+    expect(run).toHaveBeenCalledTimes(1)
   })
 
   it('does not expose a generation slot while clinical data is background-fetching', async () => {

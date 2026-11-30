@@ -31,9 +31,11 @@ it('carries actual local MedicationRequest and Condition versions through policy
   const selected = selectCdssClinicalInputs(data)
   expect(selected.input.medications.map(row => row.sourceId).sort()).toEqual(['normal-medication','same-medication'])
   expect(selected.input.conditions.map(row => row.sourceId).sort()).toEqual(['normal-condition','same-condition'])
-  const profile = createHospitalAwareCdssPatientProfile({ ...data, patient: { id: 'synthetic', age: 70 }, now: new Date('2026-10-02') })
-  expect(profile.hospitalMedicationEvidence).toHaveLength(2)
-  expect(profile.excludedClinicalRecordVariants).toBeUndefined()
+  if (process.env.TEST_OPTIONAL_CARE === 'installed') {
+    const profile = createHospitalAwareCdssPatientProfile({ ...data, patient: { id: 'synthetic', age: 70 }, now: new Date('2026-10-02') })
+    expect(profile.hospitalMedicationEvidence).toHaveLength(2)
+    expect(profile.excludedClinicalRecordVariants).toBeUndefined()
+  }
   const scoped = scopeClinicalDataForAi(data, ALL_DATA_SELECTION, ALL_DATA_FILTERS, [])
   expect(scoped.medications).toHaveLength(2)
   expect(scoped.conditions).toHaveLength(2)

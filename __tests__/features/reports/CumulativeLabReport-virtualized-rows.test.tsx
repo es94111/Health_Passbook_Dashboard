@@ -32,10 +32,8 @@ function Providers({ children }: { children: ReactNode }) {
 const dateRows = (container: HTMLElement) =>
   container.querySelectorAll('tbody tr[data-index]')
 
-// TanStack Virtual sizes its window from offsetHeight, which jsdom always
-// reports as 0 — every row would fall outside a zero-height viewport. Give the
-// scroll region a realistic 60vh and each row its estimated height so the
-// windowing maths under test is the same one the browser runs.
+// jsdom has no layout. Give the scroll region a 600px client height and
+// each table row a measured height so TanStack can calculate the visible window.
 const VIEWPORT_HEIGHT = 600
 const ROW_HEIGHT = 28
 
@@ -44,27 +42,16 @@ describe('CumulativeLabReport date-row virtualization', () => {
   // the 顯示範圍 selector instead, and never virtualizes.
   useTabsCumulativeLayout()
 
-  const originalOffsetHeight = Object.getOwnPropertyDescriptor(
-    HTMLElement.prototype,
-    'offsetHeight',
-  )
-
-  beforeAll(() => {
-    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
-      configurable: true,
-      get(this: HTMLElement) {
-        if (this.getAttribute('role') === 'region') return VIEWPORT_HEIGHT
-        if (this.tagName === 'TR') return ROW_HEIGHT
-        return 0
-      },
+  beforeEach(() => {
+    jest.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.getAttribute('role') === 'region' ? VIEWPORT_HEIGHT : 0
+    })
+    jest.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.tagName === 'TR' ? ROW_HEIGHT : 0
     })
   })
 
-  afterAll(() => {
-    if (originalOffsetHeight) {
-      Object.defineProperty(HTMLElement.prototype, 'offsetHeight', originalOffsetHeight)
-    }
-  })
+  afterEach(() => jest.restoreAllMocks())
 
   it('renders only a window of rows for a large pivot', () => {
     const { container } = render(

@@ -285,7 +285,7 @@ test('commit-before-receipt keeps an unclaimed same-run authorization until rebi
   try {
   useSummaryVersionsStore.getState().reset()
   useProgressiveImportStore.setState({ current: { runId: 'run', importId: 'new-import', phase: 'empty' }, stoppedRuns: {} })
-  const active = jest.spyOn(LocalBundleService, 'getActiveImportId').mockReturnValue('new-import')
+  jest.spyOn(LocalBundleService, 'getActiveImportId').mockReturnValue('new-import')
   const generate = jest.fn(async () => undefined)
   useMedcloudLaunchStore.getState().queueSummary({ messageId: 'cloud', modelId: MEDICAL_SUMMARY_MODEL_ID, progressiveRunId: 'run', progressiveImportId: 'old-import' })
   renderHook(() => useMedcloudAutoSummary({ authLoading: false, hasPatient: true, summaryModelId: null,

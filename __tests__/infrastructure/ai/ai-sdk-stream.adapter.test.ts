@@ -36,7 +36,10 @@ describe('AiSdkStreamAdapter manifest request policy', () => {
 
     await adapter.stream({
       model: 'gpt-5.6-terra',
-      messages: [{ role: 'user', content: 'hello' }],
+      messages: [
+        { role: 'system', content: 'Follow clinical safety rules.' },
+        { role: 'user', content: 'hello' },
+      ],
       apiKey: 'personal-key',
       signal: new AbortController().signal,
       temperature: 0.2,
@@ -52,6 +55,8 @@ describe('AiSdkStreamAdapter manifest request policy', () => {
     }))
     expect(mockStreamText).toHaveBeenCalledWith(expect.objectContaining({
       model: { kind: 'responses' },
+      instructions: [{ role: 'system', content: 'Follow clinical safety rules.' }],
+      messages: [{ role: 'user', content: 'hello' }],
       maxOutputTokens: 2048,
       output: { kind: 'json-output' },
     }))

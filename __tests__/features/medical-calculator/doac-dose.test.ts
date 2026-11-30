@@ -10,7 +10,6 @@ import { CITES, calculateDoacDoses, checkRegimen, cockcroftGault, crclLabel, typ
 import { DOAC_UNRESOLVED_MARK, doacSelects } from '@/features/medical-calculator/doac-clinical-autofill'
 import { vghtpeMedicationIdentityExtension } from '@/src/shared/utils/hospital-medication-index'
 import { buildClinicalSelects } from '@/features/medical-calculator/hfpef-clinical-autofill'
-import { HF_VISIT_CALCULATORS } from '@/features/clinical-decision-support/renderers/visit/VisitCalculators'
 import type { CalcValues } from '@/features/medical-calculator/types'
 import type { MedicationEntity } from '@/src/core/entities/clinical-data.entity'
 
@@ -354,8 +353,13 @@ describe('autofill from current prescriptions', () => {
 })
 
 describe('registration', () => {
-  it('one calculator, listed once, opened from the AF dose point (DP-09)', () => {
+  it('registers the DOAC calculator exactly once', () => {
     expect(CALCULATORS.filter((c) => c.id === 'doac-dose-nvaf')).toHaveLength(1)
+  })
+
+  const itWithCare = process.env.TEST_OPTIONAL_CARE === 'installed' ? it : it.skip
+  itWithCare('opens the calculator from the AF dose point (DP-09)', async () => {
+    const { HF_VISIT_CALCULATORS } = await import('@/features/clinical-decision-support/renderers/visit/VisitCalculators')
     const entry = HF_VISIT_CALCULATORS.find((e) => e.calculatorId === 'doac-dose-nvaf')!
     expect(entry).toMatchObject({ dp: 'DP-09', source: 'af', needsPoint: true })
     // The AF card's line 「劑量請用 DOAC 劑量計算機核對」 links to it.

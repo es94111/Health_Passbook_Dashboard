@@ -16,7 +16,7 @@ import { isTrustedSmartIssuer } from '@/src/shared/config/smart-issuer-policy'
 // NEXT_PUBLIC_SMART_ALLOWED_ISS (comma-separated origins).
 
 async function authorize(iss: string, launch: string | undefined) {
-  const FHIR = (await import("fhirclient")).default
+  const FHIR = (await import("fhirclient/browser")).default
 
   // Base path is injected at build time (NEXT_PUBLIC_BASE_PATH): "" in dev,
   // "/medical-note-smart-on-fhir" on GH Pages, "/app" on the mediprisma.tw
@@ -47,13 +47,15 @@ export default function SmartLaunchPage() {
   const [pendingIss, setPendingIss] = useState<string | null>(null)
   const [pendingLaunch, setPendingLaunch] = useState<string | undefined>(undefined)
   const [launchError, setLaunchError] = useState<string | null>(null)
+  const showLaunchError = useCallback((error: unknown) => {
+    setLaunchError(error instanceof Error ? error.message : String(error))
+  }, [])
 
   useEffect(() => {
     (async () => {
       const url = new URL(window.location.href)
       const iss = url.searchParams.get("iss") || undefined
       const launch = url.searchParams.get("launch") || undefined
-
 
       if (!iss) {
         setLaunchError('SMART launch 缺少必要的 issuer（iss）。')
@@ -67,17 +69,15 @@ export default function SmartLaunchPage() {
       }
 
       await authorize(iss, launch)
-    })().catch((error) => {
-      setLaunchError(error instanceof Error ? error.message : String(error))
-    })
-  }, [])
+    })().catch(showLaunchError)
+  }, [showLaunchError])
 
   const confirmPending = useCallback(() => {
     if (!pendingIss) return
     const iss = pendingIss
     setPendingIss(null)
-    void authorize(iss, pendingLaunch)
-  }, [pendingIss, pendingLaunch])
+    void authorize(iss, pendingLaunch).catch(showLaunchError)
+  }, [pendingIss, pendingLaunch, showLaunchError])
 
   if (launchError) {
     return (

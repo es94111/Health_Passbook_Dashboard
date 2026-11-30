@@ -89,8 +89,10 @@ it('preserves independent unresolved medication content through export, reimport
  expect(imported.medications[0].clinicalMedicationContentUncertainty?.reason).toBe('unresolved-reference')
  expect(imported.medications[0].clinicalRecordVariant).toBeUndefined()
  expect(imported.medications[0].medicationCodeableConcept).toBeUndefined()
- const profile = createHospitalAwareCdssPatientProfile({ ...imported, patient: { id: 'synthetic', age: 70, gender: 'male' } })
- expect(profile.hospitalMedicationInventoryUnresolved).toBeDefined()
+ if (process.env.TEST_OPTIONAL_CARE === 'installed') {
+  const profile = createHospitalAwareCdssPatientProfile({ ...imported, patient: { id: 'synthetic', age: 70, gender: 'male' } })
+  expect(profile.hospitalMedicationInventoryUnresolved).toBeDefined()
+ }
  const ai = scopeClinicalDataForAi(imported, ALL_DATA_SELECTION, ALL_DATA_FILTERS, [])
  expect(ai.medications?.[0].clinicalMedicationContentUncertainty).toEqual({ reason: 'unresolved-reference' })
  const overview: any = await createFhirTools(() => ({ patient: null, collection: imported })).getDataOverview.execute!({}, { toolCallId: 'synthetic', messages: [] })

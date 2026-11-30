@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog'
@@ -14,6 +14,7 @@ export type GalleryImportItem = {
 export type GalleryImportValue = Omit<GalleryImportItem, 'id'>
 type Options = {
   scope: string
+  mutationBlocked?: boolean
   inline?: boolean
   items: GalleryImportItem[]
   add: (value: GalleryImportValue) => string | null
@@ -46,10 +47,10 @@ export function useGalleryImport(options: Options) {
   }
   const importsThisTick = useRef(new Set<string>())
   const active = useRef(true)
-  useEffect(() => { active.current = true; return () => { active.current = false } }, [])
+  useLayoutEffect(() => { active.current = true; return () => { active.current = false } }, [])
   const keepButton = useRef<HTMLButtonElement>(null)
   const latest = useRef(options)
-  useEffect(() => { latest.current = options }, [options])
+  useLayoutEffect(() => { latest.current = options }, [options])
   const [pending, setPending] = useState<{ value: GalleryImportValue; id: string; scope: string; known: boolean; onImported?: () => void } | null>(null)
   const [notice, setNotice] = useState<{ message: string; value: GalleryImportValue; scope: string; copyable: boolean } | null>(null)
   const [error, setError] = useState('')
@@ -70,14 +71,27 @@ export function useGalleryImport(options: Options) {
   const feedback = (message: string, value: GalleryImportValue, scope: string, copyable = true) => {
     if (latest.current.inline) { setNotice({ message, value, scope, copyable }); return }
     if (!copyable) { toast.success(message); return }
-    toastIds.current.add(toast(message, { id: `gallery-import:${scope}:${value.sourcePromptKey}`, duration: 8000, action: { label: labels.copy, onClick: () => copy(value, scope) } }))
+    toastIds.current.add(toast(message, {
+      id: `gallery-import:${scope}:${value.sourcePromptKey}`,
+      duration: 8000,
+      action: {
+        label: labels.copy,
+        onClick: event => {
+          if (latest.current.mutationBlocked) {
+            event.preventDefault()
+            return
+          }
+          copy(value, scope)
+        },
+      },
+    }))
   }
   const activate = (id: string, content: string) => {
     latest.current.select?.(id)
     latest.current.insert?.(content)
   }
   const copy = (value: GalleryImportValue, scope: string, insert = false, onImported?: () => void) => {
-    if (!active.current || latest.current.scope !== scope) return
+    if (!active.current || latest.current.scope !== scope || latest.current.mutationBlocked) return
     const id = latest.current.add({ ...value, title: value.title + labels.suffix, sourcePromptKey: undefined, sourcePromptFingerprint: undefined, sourcePromptVersion: undefined })
     if (!id) { setError(labels.full); toast.error(labels.full); return }
     void latest.current.save()
@@ -88,8 +102,9 @@ export function useGalleryImport(options: Options) {
     setPending(null)
   }
   const importPrompt = (input: GalleryImportValue, onImported?: () => void) => {
-    setError('')
     const o = latest.current
+    if (!active.current || o.scope !== options.scope || o.mutationBlocked) return
+    setError('')
     const value = { ...input, sourcePromptFingerprint: galleryFingerprint(input) }
     const importKey = JSON.stringify([o.scope, value.sourcePromptFingerprint])
     if (importsThisTick.current.has(importKey)
@@ -113,7 +128,7 @@ export function useGalleryImport(options: Options) {
     feedback(item ? labels.reused : labels.added, value, o.scope)
   }
   const choose = (update: boolean) => {
-    if (!livePending) return
+    if (!livePending || !active.current || latest.current.scope !== livePending.scope || latest.current.mutationBlocked) return
     const item = latest.current.items.find(item => item.id === livePending.id)
     if (!item) { toast.error(labels.missing); setPending(null); return }
     latest.current.update(item.id, update ? livePending.value : { ...item, sourcePromptFingerprint: livePending.value.sourcePromptFingerprint, sourcePromptVersion: livePending.value.sourcePromptVersion })
@@ -161,9 +176,9 @@ export function useGalleryImport(options: Options) {
         </div>
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <DialogFooter className="gap-2">
-          <Button ref={keepButton} variant="outline" className="min-h-11" onClick={() => choose(false)}>{labels.keep}</Button>
-          <Button variant="outline" className="min-h-11" onClick={() => livePending && copy(livePending.value, livePending.scope, true, livePending.onImported)}>{labels.copy}</Button>
-          <Button className="min-h-11" onClick={() => choose(true)}>{labels.update}</Button>
+          <Button ref={keepButton} variant="outline" className="min-h-11" disabled={options.mutationBlocked} onClick={() => choose(false)}>{labels.keep}</Button>
+          <Button variant="outline" className="min-h-11" disabled={options.mutationBlocked} onClick={() => livePending && copy(livePending.value, livePending.scope, true, livePending.onImported)}>{labels.copy}</Button>
+          <Button className="min-h-11" disabled={options.mutationBlocked} onClick={() => choose(true)}>{labels.update}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -172,7 +187,7 @@ export function useGalleryImport(options: Options) {
   const noticeView = notice?.scope === options.scope && options.inline ? (
     <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/20 px-3 py-2 text-sm">
       <span>{error || notice.message}</span>
-      {notice.copyable && <Button variant="outline" size="sm" className="min-h-11" onClick={() => copy(notice.value, notice.scope)}>{labels.copy}</Button>}
+      {notice.copyable && <Button variant="outline" size="sm" className="min-h-11" disabled={options.mutationBlocked} onClick={() => copy(notice.value, notice.scope)}>{labels.copy}</Button>}
     </div>
   ) : null
   return { importPrompt, dialog, notice: noticeView }

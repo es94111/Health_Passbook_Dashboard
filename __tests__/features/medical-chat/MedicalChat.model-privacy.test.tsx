@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { toast } from 'sonner'
 import MedicalChat, {
   medicalChatRuntimeIdentity,
 } from '@/features/medical-chat/components/MedicalChat'
@@ -18,7 +19,13 @@ let mockAccountTemplates: import('@/src/application/providers/chat-templates.pro
 jest.mock('@/src/application/providers/audience.provider', () => ({ useAudience: () => ({ audience: 'medical' }) }))
 jest.mock('@/src/infrastructure/firebase/template-sync', () => ({
   subscribeToChatTemplates: (_uid: string, listener: (templates: typeof mockAccountTemplates) => void) => { listener(mockAccountTemplates); return jest.fn() },
-  replaceAllChatTemplates: async (_uid: string, templates: typeof mockAccountTemplates) => { mockAccountTemplates = templates; return true },
+  applyChatTemplateChanges: async (_uid: string, upserts: typeof mockAccountTemplates, deleteIds: string[]) => {
+    const next = new Map(mockAccountTemplates.map(template => [template.id, template]))
+    for (const id of deleteIds) next.delete(id)
+    for (const template of upserts) next.set(template.id, template)
+    mockAccountTemplates = [...next.values()]
+    return true
+  },
   batchSaveChatTemplates: jest.fn(),
 }))
 const mockEvents: string[] = []
@@ -151,6 +158,7 @@ jest.mock('@/features/medical-chat/components/ChatToolbar', () => ({
     canTogglePatientData,
     onTogglePatientData,
     onOpenGallery,
+    galleryLoading,
   }: {
     onModelSelect: (id: string) => void
     showModelPicker: boolean
@@ -158,9 +166,10 @@ jest.mock('@/features/medical-chat/components/ChatToolbar', () => ({
     canTogglePatientData: boolean
     onTogglePatientData: () => void
     onOpenGallery: () => void
+    galleryLoading: boolean
   }) => (
     <>
-      <button onClick={onOpenGallery}>Browse</button>
+      <button onClick={onOpenGallery} disabled={galleryLoading}>Browse</button>
       {canTogglePatientData && (
         <button
           type="button"
@@ -269,14 +278,30 @@ jest.mock('@/features/chat-history', () => ({
     return null
   },
 }))
+let mockSelectGalleryPrompt: ((prompt: import('@/features/prompt-gallery').SharedPrompt, useAs: 'chat') => void) | undefined
+
+jest.mock('sonner', () => ({
+  toast: Object.assign(jest.fn(() => 'toast-id'), {
+    dismiss: jest.fn(),
+    error: jest.fn(),
+    success: jest.fn(),
+    warning: jest.fn(),
+  }),
+}))
+
 jest.mock('@/features/prompt-gallery', () => ({
-  PromptGalleryDialog: ({ open, onSelectPrompt }: { open: boolean; onSelectPrompt: (prompt: import('@/features/prompt-gallery').SharedPrompt, useAs: 'chat') => void }) => open ? (
-    <button onClick={() => {
+  PromptGalleryDialog: ({ open, onSelectPrompt }: {
+    open: boolean
+    onSelectPrompt: NonNullable<typeof mockSelectGalleryPrompt>
+  }) => {
+    if (!open) return null
+    mockSelectGalleryPrompt = onSelectPrompt
+    return <button onClick={() => {
       const prompt = { id: 'same-source', title: 'Source prompt', prompt: 'Original source content' } as import('@/features/prompt-gallery').SharedPrompt
       onSelectPrompt(prompt, 'chat')
       onSelectPrompt(prompt, 'chat')
     }}>Use chat gallery twice</button>
-  ) : null,
+  },
 }))
 jest.mock('@/features/auth', () => ({ AuthDialog: () => null }))
 
@@ -313,7 +338,8 @@ const profile: OpenAiCompatibleProfile = {
 describe('MedicalChat model privacy boundary', () => {
   beforeEach(() => {
     jest.clearAllMocks()
-    mockUseChatTemplates.mockImplementation(() => ({ addTemplate: jest.fn(), updateTemplate: jest.fn(), saveTemplates: jest.fn(), maxTemplates: 10, templates: [] }))
+    mockSelectGalleryPrompt = undefined
+    mockUseChatTemplates.mockImplementation(() => ({ addTemplate: jest.fn(), updateTemplate: jest.fn(), saveTemplates: jest.fn(), maxTemplates: 10, templates: [], isLoading: false, isSaving: false, isImporting: false }))
     mockEvents.length = 0
     mockAutoSaveEnabled.length = 0
     mockDrawerPersistenceEnabled.length = 0
@@ -512,13 +538,83 @@ describe('MedicalChat model privacy boundary', () => {
       { id: 'local-message', role: 'user', content: 'private local question' },
     ])
   })
+  it.each(['isImporting', 'isSaving'] as const)('blocks a delayed gallery selection while %s and re-enables browsing afterward', lock => {
+    let locked = false
+    const addTemplate = jest.fn(() => 'new-template')
+    mockUseChatTemplates.mockImplementation(() => ({
+      addTemplate, updateTemplate: jest.fn(), saveTemplates: jest.fn(),
+      templates: [], isLoading: false, [lock]: locked,
+    }))
+    const { rerender } = render(<MedicalChat />)
+
+    const browse = screen.getByRole('button', { name: 'Browse' })
+    fireEvent.click(browse)
+    const delayedSelect = mockSelectGalleryPrompt!
+    expect(screen.getByRole('button', { name: 'Use chat gallery twice' })).toBeInTheDocument()
+
+    locked = true
+    rerender(<MedicalChat />)
+    expect(browse).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Use chat gallery twice' })).not.toBeInTheDocument()
+    const prompt = { id: 'delayed', title: 'Source prompt', prompt: 'Original source content' } as import('@/features/prompt-gallery').SharedPrompt
+    act(() => delayedSelect(prompt, 'chat'))
+    expect(addTemplate).not.toHaveBeenCalled()
+    expect(mockInsertTemplate).not.toHaveBeenCalled()
+
+    locked = false
+    rerender(<MedicalChat />)
+    expect(browse).toBeEnabled()
+    fireEvent.click(browse)
+    fireEvent.click(screen.getByRole('button', { name: 'Use chat gallery twice' }))
+    expect(addTemplate).toHaveBeenCalledTimes(1)
+    expect(mockInsertTemplate).toHaveBeenCalledTimes(1)
+  })
+
+  it('retains the gallery copy toast through its own slow save', () => {
+    let isSaving = false
+    const addTemplate = jest.fn(() => 'new-template')
+    const saveTemplates = jest.fn(() => { isSaving = true })
+    mockUseChatTemplates.mockImplementation(() => ({
+      addTemplate, updateTemplate: jest.fn(), saveTemplates,
+      templates: [], isLoading: false, isSaving,
+    }))
+    const { rerender } = render(<MedicalChat />)
+    fireEvent.click(screen.getByRole('button', { name: 'Browse' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Use chat gallery twice' }))
+    const copyAction = jest.mocked(toast).mock.calls.at(-1)?.[1]?.action
+    expect(copyAction).toEqual(expect.objectContaining({ label: '另存副本' }))
+    if (!copyAction || !('onClick' in copyAction)) throw new Error('Missing copy action')
+
+    rerender(<MedicalChat />)
+    expect(toast.dismiss).not.toHaveBeenCalled()
+    const duringSave = { preventDefault: jest.fn() } as unknown as React.MouseEvent<HTMLButtonElement>
+    act(() => copyAction.onClick(duringSave))
+    expect(duringSave.preventDefault).toHaveBeenCalled()
+    expect(addTemplate).toHaveBeenCalledTimes(1)
+    expect(toast.error).not.toHaveBeenCalled()
+
+    isSaving = false
+    rerender(<MedicalChat />)
+    act(() => copyAction.onClick({ preventDefault: jest.fn() } as unknown as React.MouseEvent<HTMLButtonElement>))
+    expect(addTemplate).toHaveBeenCalledTimes(2)
+    expect(addTemplate).toHaveBeenLastCalledWith(expect.objectContaining({ label: 'Source prompt（副本）' }))
+    expect(saveTemplates).toHaveBeenCalledTimes(2)
+    expect(mockInsertTemplate).toHaveBeenCalledTimes(1)
+    expect(toast.success).toHaveBeenCalledTimes(1)
+  })
+
   it.each([false, true])('gallery duplicate selections insert only once in expanded=%s', async expanded => {
     mockExpanded = expanded
     const real = jest.requireActual<typeof import('@/src/application/providers/chat-templates.provider')>('@/src/application/providers/chat-templates.provider')
     mockAccountTemplates = [{ id: 'existing', label: 'Existing', content: 'Existing', audience: 'medical', order: 0 }]
     mockUseChatTemplates.mockImplementation(real.useChatTemplates)
     render(<real.ChatTemplatesProvider><MedicalChat /></real.ChatTemplatesProvider>)
-    fireEvent.click(screen.getByRole('button', { name: 'Browse' }))
+    const browse = screen.getByRole('button', { name: 'Browse' })
+    expect(browse).toBeDisabled()
+    fireEvent.click(browse)
+    expect(screen.queryByRole('button', { name: 'Use chat gallery twice' })).not.toBeInTheDocument()
+    await waitFor(() => expect(browse).toBeEnabled())
+    fireEvent.click(browse)
     fireEvent.click(screen.getByRole('button', { name: 'Use chat gallery twice' }))
     if (screen.queryByRole('button', { name: '知道了' })) fireEvent.click(screen.getByRole('button', { name: '知道了' }))
     await waitFor(() => expect(mockAccountTemplates.filter(t => t.sourcePromptKey)).toHaveLength(1))

@@ -147,6 +147,15 @@ describe('clinical-documents.utils', () => {
     })
   })
 
+  it('decodes narrative entities once and preserves visible text around HTML tags', () => {
+    expect(stripHtmlToText('<div><p>K &lt; 5 &amp; Na &gt; 125</p><p>&amp;lt;label&amp;gt;</p></div>'))
+      .toBe('K < 5 & Na > 125\n&lt;label&gt;')
+  })
+
+  it('preserves joined inline typography in the document layout', () => {
+    expect(stripHtmlToText('<p>SpO<sub>2</sub> measurements</p>')).toBe('SpO2 measurements')
+  })
+
   it('stripHtmlToText flattens block tags to newlines', () => {
     expect(stripHtmlToText('<p>a</p><p>b</p>')).toBe('a\nb')
   })

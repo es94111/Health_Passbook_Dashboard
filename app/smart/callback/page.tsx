@@ -18,8 +18,8 @@ export default function SmartCallbackPage() {
 
   useEffect(() => {
     (async () => {
-      const FHIR = (await import("fhirclient")).default
       try {
+        const FHIR = (await import("fhirclient/browser")).default
         await FHIR.oauth2.ready()   // ← 在這裡完成 code→token
         router.replace("/")         // ← 回你的主頁
       } catch (e) {

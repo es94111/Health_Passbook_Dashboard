@@ -62,9 +62,7 @@ function dash(value: unknown): string {
 }
 
 function tableCell(value: unknown): string {
-  return dash(value)
-    .replace(/\|/g, '\\|')
-    .replace(/\r?\n/g, '<br>')
+  return dash(value).replace(/[\\|]/g, '\\$&')
 }
 
 function mdTable(headers: string[], rows: string[][]): string {

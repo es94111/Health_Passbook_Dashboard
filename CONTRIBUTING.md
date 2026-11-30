@@ -42,13 +42,14 @@ npm run packages:ci
 依修改範圍執行檢查，並在 PR 寫明結果與未執行項目：
 
 ```bash
-npx tsc --noEmit
-npm run lint
+npm run typecheck
+npm run lint -- --max-warnings=0
+npm run test:optional
 npm test -- --ci --runInBand
 npm run build:gh
 ```
 
-`build:gh` 驗證 GitHub Pages 靜態匯出；`npm run build` 用於一般 Next 建置，`npm run build:mediprisma` 對應 `/app`。需要相應環境設定。瀏覽器測試使用 `npm run test:e2e`，前置條件見 [E2E](e2e/README.md)。純文件修改檢查相對連結、指令與索引即可；不要以空殼測試代替行為驗證。
+`build:gh` 驗證 GitHub Pages 靜態匯出；`npm run build` 用於一般 Next 建置，`npm run build:mediprisma` 對應 `/app`。公開模式可直接執行上述檢查。取得 GitHub Packages 讀取權限並執行 `npm run packages:ci` 後，Jest 會一併執行私有套件整合測試。純文件修改檢查相對連結、指令與索引即可；不要以空殼測試代替行為驗證。
 
 修改介面前閱讀 [DESIGN.md](DESIGN.md) 與[介面 skill](.agents/skills/design-mediprisma-ui/SKILL.md)；疾病 status board 另讀[status board skill](.agents/skills/cdss-status-board/SKILL.md)。重要 UI 修改須包含相關測試、lint、正式建置及真實瀏覽器檢查。
 
@@ -60,7 +61,7 @@ npm run build:gh
 
 ## PR 與發布
 
-PR 說明先寫具體問題與修改後行為，再寫驗證及限制。文件應同步反映實作；只提交本工作線，不夾帶其他 WIP。推送 `master` 的程式變更通過 CI 後可能觸發正式部署，因此先以分支 PR 供審閱。
+PR 說明先寫具體問題與修改後行為，再寫驗證及限制。文件應同步反映實作；只提交本工作線，不夾帶其他 WIP。合併到 `main` 會發布 Docker 映像，因此先以分支 PR 供審閱，等 GitHub 檢查通過後再合併。
 
 任何隱藏、停用或移除臨床 tab、pack、card、switch 的改動，須先向擁有者明列 surface 與 route，取得同意。相關 commit 包含 `Visible behaviour changes:`，逐行說明，或標示 `none`；同步更新 [LAUNCH-ROUTE-GATES](docs/LAUNCH-ROUTE-GATES.md)，測試仍保留功能的路徑。
 

@@ -2,7 +2,7 @@
 // Contributors can easily add/remove/replace features by modifying the registry
 "use client"
 
-import { memo, startTransition, useEffect, useRef, useState } from "react"
+import { memo, startTransition, useCallback, useEffect, useRef, useState } from "react"
 import { Tabs, TabsContent } from "@/components/ui/tabs"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { getEnabledTabs, getFeaturesForTab, type TabConfig } from "@/src/shared/config/feature-registry"
@@ -94,7 +94,14 @@ export default function ClinicalSummaryFeature() {
   // Controlled (was uncontrolled defaultValue) so resource navigation — a
   // cited source clicked in the Medical Summary tab — can switch to the tab
   // owning that resource type before its anchor scroll-flashes the card.
-  const [activeTab, setActiveTab] = useState(defaultTab)
+  const [activeTab, setActiveTabState] = useState(defaultTab)
+  const selectedTabRef = useRef(defaultTab)
+  const setActiveTab = useCallback((tab: string) => {
+    if (selectedTabRef.current === tab) return false
+    selectedTabRef.current = tab
+    setActiveTabState(tab)
+    return true
+  }, [])
   // Keep a clinical tab mounted after its first visit. This prevents the
   // Reports workspace (pivot tables, virtual lists, and their memoized data)
   // from being destroyed whenever the clinician briefly checks another tab.
@@ -118,10 +125,9 @@ export default function ClinicalSummaryFeature() {
   const activeTabListed = tabs.some((tab) => tab.id === activeTab)
   useEffect(() => {
     if (activeTabListed) return
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     setActiveTab(defaultTab)
     clearDetail()
-  }, [activeTabListed, defaultTab, clearDetail])
+  }, [activeTabListed, defaultTab, clearDetail, setActiveTab])
 
   // A newly visited tab can contain a large pivot table or clinical list. Mark
   // the tab active first, paint a lightweight loading frame, then mount the
@@ -160,7 +166,7 @@ export default function ClinicalSummaryFeature() {
       return () => window.clearTimeout(timer)
     }
     // seq re-fires this even when navigating to the same target twice.
-  }, [pending, seq, tabs, clearDetail])
+  }, [pending, seq, tabs, clearDetail, setActiveTab])
 
   // A tour step should demonstrate the actual feature rather than merely
   // pointing at a hidden tab. Preserve the user's starting tab and restore it
@@ -202,7 +208,7 @@ export default function ClinicalSummaryFeature() {
       setActiveTab(targetTab)
     }
     if (tourStep !== 'right-pane') clearDetail()
-  }, [activeTab, clearDetail, defaultTab, tabs, tourActive, tourStep])
+  }, [activeTab, clearDetail, defaultTab, tabs, tourActive, tourStep, setActiveTab])
 
   // Warm only the Reports shell once the browser is idle. It remains hidden,
   // but its own deferred workers can prepare counts and pivots without making
@@ -267,8 +273,9 @@ export default function ClinicalSummaryFeature() {
         // (向右展開) opened from the previous tab — the detail is tied to that
         // tab's content, so navigating away retracts it back to the AI panel.
         onValueChange={(value) => {
-          setActiveTab(value)
-          clearDetail()
+          // The trigger can emit the same value through focus and mouse-down
+          // before React commits the new controlled selection.
+          if (setActiveTab(value)) clearDetail()
         }}
         className="flex min-h-0 flex-1 flex-col gap-0"
       >

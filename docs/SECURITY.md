@@ -40,7 +40,8 @@
 
 ### API keys
 
-- OpenAI、Gemini、Claude、Perplexity key 在寫入 storage 前加密。
+- OpenAI、Gemini、Claude、Perplexity key 在寫入 storage 前加密。瀏覽器將不可匯出的 WebCrypto 金鑰存於 IndexedDB，首次使用時會遷移並清除舊版在 Web Storage 保存的原始金鑰。
+- 訪客自訂對話範本及重設前的本機備份以獨立的 WebCrypto 金鑰加密。舊版資料在瀏覽器成功保存新密文後才更新原存放位置。
 - 一般雲端 provider key 預設使用 `sessionStorage`，關閉視窗後消失；只有明確開啟「記住此裝置」才改為 localStorage。
 - key 做 trim 與 header-safe 驗證，避免錯誤內容進入 Authorization header。
 - 一般 provider user key 只在 direct-provider path 使用；owner-funded proxy interceptor 會先移除 provider credential header。
@@ -118,7 +119,7 @@ GitHub Pages 不會執行 Next `headers()`，因此上述 header 不會由 stati
 
 - ESLint boundary rules 阻止主要跨層依賴回歸。
 - GitHub Actions 執行 typecheck、lint、Jest 與 static build。
-- CodeQL 在 push、PR 與每週排程分析 JavaScript／TypeScript。
+- CodeQL 在 push、PR 與每週排程分析 JavaScript、TypeScript 與 GitHub Actions。
 - Dependabot 監控 npm／Actions dependency。
 - Playwright 以合成資料測 client flows，另有 Firebase emulator chain。
 

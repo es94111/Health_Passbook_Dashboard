@@ -15,6 +15,7 @@ import {
   resolveModelTemperature,
 } from '@/src/shared/constants/ai-models.constants'
 import type { AiProviderFactory } from '../factories/ai-provider.factory'
+import { toAiSdkPrompt } from '../utils/to-ai-sdk-prompt'
 
 export class ClaudeService {
   constructor(
@@ -52,10 +53,7 @@ export class ClaudeService {
 
     const result = await generateText({
       model,
-      messages: request.messages.map((m) => ({
-        role: m.role as 'system' | 'user' | 'assistant',
-        content: m.content,
-      })),
+      ...toAiSdkPrompt(request.messages),
       ...(resolveModelTemperature(modelDef, request.temperature) !== undefined
         ? { temperature: resolveModelTemperature(modelDef, request.temperature) }
         : {}),
