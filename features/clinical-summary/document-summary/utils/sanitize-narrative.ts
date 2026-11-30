@@ -43,12 +43,20 @@ const ALLOWED_ATTR = [
  * horizontal scroll users hit on the discharge-summary view.
  */
 export function sanitizeNarrative(rawXhtml?: string): string {
-  if (!rawXhtml || typeof rawXhtml !== 'string') return ''
+  const body = cleanNarrative(rawXhtml)
+  if (!body) return ''
+  formatTables(body)
+  return body.innerHTML
+}
+
+function cleanNarrative(rawXhtml?: string): Element | null {
+  if (!rawXhtml || typeof rawXhtml !== 'string') return null
   // Guard against SSR — DOMPurify needs a DOM. The card is client-only
   // (`"use client"`) so this branch should never fire in practice, but
-  // returning empty rather than crashing keeps the renderer defensive.
-  if (typeof window === 'undefined') return ''
-  const cleaned = DOMPurify.sanitize(rawXhtml, {
+  // treat narratives as unavailable without a browser DOM.
+  if (typeof window === 'undefined') return null
+  return DOMPurify.sanitize(rawXhtml, {
+    RETURN_DOM: true,
     ALLOWED_TAGS,
     ALLOWED_ATTR,
     // Force anchors to open in a new tab when present (helps for any
@@ -59,7 +67,6 @@ export function sanitizeNarrative(rawXhtml?: string): string {
     FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed', 'form', 'input', 'button'],
     FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover', 'onfocus', 'onblur'],
   })
-  return postProcessNarrative(cleaned)
 }
 
 /**
@@ -72,12 +79,7 @@ export function sanitizeNarrative(rawXhtml?: string): string {
  * `<colgroup>` with the first `<col>` at 80px (≈ 5 CJK chars in 12pt) and
  * the rest auto. Tables with a single column are left alone — no benefit.
  */
-function postProcessNarrative(html: string): string {
-  if (!html) return html
-  const wrapper = document.createElement('div')
-  wrapper.innerHTML = html
-
-  if (!html.includes('<table')) return wrapper.innerHTML
+function formatTables(wrapper: Element): void {
   for (const table of Array.from(wrapper.querySelectorAll('table'))) {
     if (table.querySelector(':scope > colgroup')) continue // already has one
     // Pass 1: find max column count across all rows (sum colspans per row).
@@ -121,7 +123,6 @@ function postProcessNarrative(html: string): string {
     }
     table.insertBefore(cg, table.firstChild)
   }
-  return wrapper.innerHTML
 }
 
 /**
@@ -130,11 +131,7 @@ function postProcessNarrative(html: string): string {
  * narratives (FHIR allows `<div xmlns="..."/>` as a valid empty narrative).
  */
 export function hasNarrativeContent(rawXhtml?: string): boolean {
-  const cleaned = sanitizeNarrative(rawXhtml)
-  if (!cleaned) return false
-  // Strip tags + whitespace to check there's actual visible text. We accept
-  // narratives that are pure tables (no text outside cells) by also checking
-  // the raw cleaned length.
-  const textOnly = cleaned.replace(/<[^>]*>/g, '').trim()
-  return textOnly.length > 0 || cleaned.includes('<table') || cleaned.includes('<img')
+  const body = cleanNarrative(rawXhtml)
+  if (!body) return false
+  return Boolean(body.textContent?.trim() || body.querySelector('table, img'))
 }

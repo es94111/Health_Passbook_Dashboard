@@ -372,8 +372,8 @@ export default function MedicalSummaryFeature() {
   // the request in time (virtualised list, pivot view without per-resource
   // rows…), say so instead of failing silently.
   const [versionEvidence, setVersionEvidence] = useState<{ versionId: string; title: string; resourceKey: string } | null>(null)
+  if (versionEvidence && versionEvidence.versionId !== selectedSummaryVersionId) setVersionEvidence(null)
   const visibleVersionEvidence = versionEvidence?.versionId === selectedSummaryVersionId ? versionEvidence : null
-  useEffect(() => { setVersionEvidence(null) }, [selectedSummaryVersionId])
   const navFallbackMsg = ms.navFallback
   const navigateToResource = useCallback(
     (target: ResourceNavTarget) => {

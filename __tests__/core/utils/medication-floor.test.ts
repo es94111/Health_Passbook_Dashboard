@@ -11,6 +11,8 @@ const med = (id: string, text: string, authoredOn: string, days: number) => ({
 
 describe('filterMedicationRecords latest-known floor', () => {
   const now = Date.parse('2026-06-15')
+  beforeEach(() => jest.useFakeTimers({ now }))
+  afterEach(() => jest.useRealTimers())
   const filters: any = { medicationStatus: 'active', medicationChronic: 'all', medicationTimeRange: '6m' }
   const data = { encounters: [{ period: { start: '2026-06-15' } }] }
 

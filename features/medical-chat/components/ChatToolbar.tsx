@@ -30,6 +30,7 @@ interface ChatToolbarProps {
   onTemplateChange: (id: string) => void
   hasTemplateContent: boolean
   onOpenGallery?: () => void
+  galleryLoading?: boolean
   onManageTemplates: () => void
   /** MedicalChat owns the privacy boundary around model changes. Keeping the
    * picker callback outside this toolbar prevents fullscreen mode from
@@ -54,6 +55,7 @@ export function ChatToolbar({
   onTemplateChange,
   hasTemplateContent,
   onOpenGallery,
+  galleryLoading = false,
   onManageTemplates,
   onModelSelect,
   showModelPicker = false,
@@ -171,9 +173,11 @@ export function ChatToolbar({
           size="sm"
           variant="outline"
           onClick={handleOpenGallery}
+          disabled={galleryLoading}
+          aria-busy={galleryLoading}
           data-testid="chat-template-gallery"
           aria-label={t.promptGallery.browseGallery}
-          title={t.promptGallery.browseGallery}
+          title={galleryLoading ? t.common.loading : t.promptGallery.browseGallery}
           className="h-9 shrink-0 gap-1.5 px-2.5 text-xs"
         >
           <Library className="h-4 w-4 text-primary" />

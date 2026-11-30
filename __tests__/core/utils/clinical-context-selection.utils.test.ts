@@ -85,9 +85,13 @@ describe('a malformed newest date does not break context building', () => {
       { id: 'opd', class: { code: 'AMB' }, period: { start: '2026-08-30' } },
       { id: 'bad', class: { code: 'AMB' }, period: { start: '20260901' } },
     ]
-    expect(() => filterEncounterRecords(encounters, '3m', { encounters })).not.toThrow()
-    const kept = filterEncounterRecords(encounters, '3m', { encounters }).map((encounter) => encounter.id)
-    expect(kept).toContain('opd')
+    jest.useFakeTimers({ now: new Date('2026-09-15') })
+    try {
+      const kept = filterEncounterRecords(encounters, '3m', { encounters }).map((encounter) => encounter.id)
+      expect(kept).toEqual(['opd', 'adm'])
+    } finally {
+      jest.useRealTimers()
+    }
   })
 
   it('does not throw for medicines either', () => {

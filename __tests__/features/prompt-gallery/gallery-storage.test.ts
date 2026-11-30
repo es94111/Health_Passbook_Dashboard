@@ -181,3 +181,18 @@ it('keeps large imported chat and summary templates complete through private sav
   expect((await getUserClinicalInsightPanels('alice'))[0].prompt).toBe(largeText)
   log.mockRestore()
 })
+
+it('preserves logical built-in IDs while storing the two audiences independently', async () => {
+  const builtIn = { id: 'safety', label: 'Safe sample', content: 'Fixture only', order: 0 }
+  const medical = { ...builtIn, audience: 'medical' as const, documentId: 'builtin-medical-safety' }
+  const patient = { ...builtIn, audience: 'patient' as const, documentId: 'builtin-patient-safety' }
+
+  await expect(saveChatTemplate('alice', medical)).resolves.toBe(true)
+  await expect(saveChatTemplate('alice', patient)).resolves.toBe(true)
+
+  expect(memory.records.get('users/alice/chatTemplates/builtin-medical-safety')).toMatchObject({ id: 'safety', audience: 'medical' })
+  expect(memory.records.get('users/alice/chatTemplates/builtin-patient-safety')).toMatchObject({ id: 'safety', audience: 'patient' })
+  expect(await getUserChatTemplates('alice')).toEqual(expect.arrayContaining([
+    expect.objectContaining(medical), expect.objectContaining(patient),
+  ]))
+})

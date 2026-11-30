@@ -31,33 +31,26 @@ describe('ID Utilities', () => {
       }
     })
 
-    it('should fallback to timestamp-based ID when crypto is unavailable', () => {
-      // Mock crypto as undefined
-      const originalCrypto = global.crypto
-      delete (global as any).crypto
-
-      const id = generateId()
-      
-      expect(id).toBeDefined()
-      expect(id).toContain('-')
-      expect(id.split('-')).toHaveLength(2)
-      
-      global.crypto = originalCrypto
+    it('keeps the timestamp format using secure random bytes when randomUUID is unavailable', () => {
+      const getRandomValues = jest.fn((bytes: Uint8Array) => bytes.fill(0xab))
+      const crypto = jest.spyOn(globalThis, 'crypto', 'get').mockReturnValue({ getRandomValues } as unknown as Crypto)
+      const now = jest.spyOn(Date, 'now').mockReturnValue(1780000000000)
+      try {
+        expect(generateId()).toBe(`1780000000000-${'ab'.repeat(16)}`)
+        expect(getRandomValues).toHaveBeenCalledWith(new Uint8Array(16).fill(0xab))
+      } finally {
+        now.mockRestore()
+        crypto.mockRestore()
+      }
     })
 
-    it('should generate IDs with timestamp component in fallback mode', () => {
-      const originalCrypto = global.crypto
-      delete (global as any).crypto
-
-      const beforeTime = Date.now()
-      const id = generateId()
-      const afterTime = Date.now()
-      
-      const timestamp = parseInt(id.split('-')[0])
-      expect(timestamp).toBeGreaterThanOrEqual(beforeTime)
-      expect(timestamp).toBeLessThanOrEqual(afterTime)
-      
-      global.crypto = originalCrypto
+    it('fails explicitly without a secure random source', () => {
+      const crypto = jest.spyOn(globalThis, 'crypto', 'get').mockReturnValue(undefined as unknown as Crypto)
+      try {
+        expect(generateId).toThrow('Secure randomness is unavailable')
+      } finally {
+        crypto.mockRestore()
+      }
     })
   })
 

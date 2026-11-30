@@ -53,9 +53,9 @@ describe('formatOrganizationDisplay', () => {
       .toBe('New Taipei Hospital Outpatient')
   })
 
-  it('uses anonymous English aliases for demo institutions only in English', () => {
-    expect(formatOrganizationDisplay('示範長青醫院', 'en')).toBe('A Hospital')
-    expect(formatOrganizationDisplay('示範向陽藥局', 'en')).toBe('A Pharmacy')
+  it('preserves source-provided institution names when the UI is in English', () => {
+    expect(formatOrganizationDisplay('示範長青醫院', 'en')).toBe('示範長青醫院')
+    expect(formatOrganizationDisplay('示範向陽藥局', 'en')).toBe('示範向陽藥局')
     expect(formatOrganizationDisplay('示範長青醫院', 'zh-TW')).toBe('示範長青醫院')
   })
 

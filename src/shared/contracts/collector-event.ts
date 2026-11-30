@@ -204,7 +204,7 @@ export const collectorEventV8Schema = collectorEventV4BaseSchema.extend({
   }).strict(),
 }).strict().superRefine((e, ctx) => {
   // Reuse every v6 invariant rather than maintaining another copy.
-  const { summary_run_id, ...diagnostics } = e.diagnostics
+  const { summary_run_id: _summaryRunId, ...diagnostics } = e.diagnostics
   const legacy = collectorEventV6Schema.safeParse({ ...e, schema_version: 6, diagnostics })
   if (!legacy.success)
     for (const issue of legacy.error.issues) ctx.addIssue({ code: 'custom', path: issue.path, message: issue.message })

@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { stripHtmlToText } from '@/src/core/utils/clinical-documents.utils'
 import type { DocumentReferenceEntity, CompositionEntity } from '@/src/core/entities/clinical-data.entity'
 
 export interface ClinicalNote {
@@ -51,7 +52,7 @@ export function useClinicalNotes(
       const sections = comp.section?.map((section) => ({
         title: section.title,
         content: section.text?.div
-          ? section.text.div.replace(/<[^>]*>/g, '')
+          ? stripHtmlToText(section.text.div)
           : undefined
       }))
 

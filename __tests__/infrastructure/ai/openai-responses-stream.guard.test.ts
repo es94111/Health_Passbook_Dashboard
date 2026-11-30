@@ -2,7 +2,7 @@
 
 import { guardOpenAiResponsesProxyStream } from '@/src/infrastructure/ai/interceptors/openai-responses-stream.guard'
 import { createOpenAI } from '@ai-sdk/openai'
-import { streamText } from 'ai'
+import { APICallError, streamText } from 'ai'
 
 function streamingResponse(chunks: string[], contentType = 'text/event-stream'): Response {
   const encoder = new TextEncoder()
@@ -74,16 +74,8 @@ describe('guardOpenAiResponsesProxyStream', () => {
     }
 
     expect(errors).toHaveLength(1)
-    expect(errors[0]).toMatchObject({
-      type: 'error',
-      sequence_number: 0,
-      error: {
-        type: 'upstream_error',
-        code: 'upstream_error',
-        message: 'Upstream request failed',
-        param: null,
-      },
-    })
+    expect(APICallError.isInstance(errors[0])).toBe(true)
+    expect(errors[0]).toMatchObject({ message: 'Upstream request failed' })
   })
 
   it('does not touch non-SSE responses', () => {

@@ -235,6 +235,7 @@ export interface WriteBatch {
   update(reference: DocumentReference, data: DocumentData): WriteBatch
   delete(reference: DocumentReference): WriteBatch
   commit(): Promise<void>
+  commitChatTemplateImport(migrationId: string): Promise<boolean>
 }
 
 export function writeBatch(_database: Firestore): WriteBatch {
@@ -244,6 +245,10 @@ export function writeBatch(_database: Firestore): WriteBatch {
     update(reference, data) { writes.push({ kind: 'update', ...referencePayload(reference), data }); return batch },
     delete(reference) { writes.push({ kind: 'delete', ...referencePayload(reference) }); return batch },
     async commit() { if (writes.length) await write(writes) },
+    async commitChatTemplateImport(migrationId) {
+      const result = await post<{ applied: boolean }>({ operation: 'importChatTemplates', migrationId, writes })
+      return result.applied
+    },
   }
   return batch
 }
@@ -276,50 +281,57 @@ export async function runTransaction<T>(_database: Firestore, update: (transacti
 
 export function onSnapshot<T = DocumentData>(
   reference: DocumentReference<T>,
-  callback: (snapshot: DocumentSnapshot<T>) => void,
+  callback: (snapshot: DocumentSnapshot<T>) => void | Promise<void>,
   onError?: (error: Error) => void,
 ): Unsubscribe
 export function onSnapshot<T = DocumentData>(
   reference: DocumentReference<T>,
   options: { includeMetadataChanges?: boolean },
-  callback: (snapshot: DocumentSnapshot<T>) => void,
+  callback: (snapshot: DocumentSnapshot<T>) => void | Promise<void>,
   onError?: (error: Error) => void,
 ): Unsubscribe
 export function onSnapshot<T = DocumentData>(
   reference: CollectionReference<T> | Query<T>,
-  callback: (snapshot: QuerySnapshot<T>) => void,
+  callback: (snapshot: QuerySnapshot<T>) => void | Promise<void>,
   onError?: (error: Error) => void,
 ): Unsubscribe
 export function onSnapshot<T = DocumentData>(
   reference: CollectionReference<T> | Query<T>,
   options: { includeMetadataChanges?: boolean },
-  callback: (snapshot: QuerySnapshot<T>) => void,
+  callback: (snapshot: QuerySnapshot<T>) => void | Promise<void>,
   onError?: (error: Error) => void,
 ): Unsubscribe
 export function onSnapshot<T = DocumentData>(
   reference: DocumentReference<T> | CollectionReference<T> | Query<T>,
-  callbackOrOptions: ((...args: never[]) => void) | { includeMetadataChanges?: boolean },
-  callbackOrError?: (...args: never[]) => void,
+  callbackOrOptions: ((...args: never[]) => void | Promise<void>) | { includeMetadataChanges?: boolean },
+  callbackOrError?: (...args: never[]) => void | Promise<void>,
   errorCallback?: (error: Error) => void,
 ): Unsubscribe {
   const callback = typeof callbackOrOptions === 'function'
-    ? callbackOrOptions as (snapshot: DocumentSnapshot<T> | QuerySnapshot<T>) => void
-    : callbackOrError as ((snapshot: DocumentSnapshot<T> | QuerySnapshot<T>) => void)
+    ? callbackOrOptions as (snapshot: DocumentSnapshot<T> | QuerySnapshot<T>) => void | Promise<void>
+    : callbackOrError as ((snapshot: DocumentSnapshot<T> | QuerySnapshot<T>) => void | Promise<void>)
   const onError = typeof callbackOrOptions === 'function' ? callbackOrError as ((error: Error) => void) | undefined : errorCallback
   if (!callback) throw new Error('A snapshot callback is required')
   let active = true
   let previous = ''
+  let refreshing = false
   const refresh = async () => {
+    if (!active || refreshing) return
+    refreshing = true
     try {
       const snapshot = reference.kind === 'document'
         ? await getDoc(reference)
         : await getDocs(reference.kind === 'query' ? reference : query(reference))
       const key = JSON.stringify(snapshot, (_property, value) => value instanceof Timestamp ? value.toMillis() : value)
       if (!active || key === previous) return
+      // An async listener may still be resolving dependent documents. An
+      // unchanged revision is retryable until delivery succeeds.
+      await callback(snapshot)
       previous = key
-      callback(snapshot)
     } catch (error) {
       if (active) onError?.(error instanceof Error ? error : new Error(String(error)))
+    } finally {
+      refreshing = false
     }
   }
   void refresh()

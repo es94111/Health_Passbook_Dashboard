@@ -79,6 +79,8 @@ describe('runDeepModeAgent compact snapshot prefetch', () => {
     expect(execute).toHaveBeenCalledWith({ limit: 3 })
     expect(mockStreamText).toHaveBeenCalledTimes(1)
     expect(mockStreamText).toHaveBeenCalledWith(expect.objectContaining({
+      instructions: [{ role: 'system', content: 'system' }],
+      messages: expect.not.arrayContaining([expect.objectContaining({ role: 'system' })]),
       tools: undefined,
       providerOptions: { openai: { reasoningEffort: 'low' } },
     }))

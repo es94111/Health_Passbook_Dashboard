@@ -47,7 +47,7 @@ function viewerExtension(caseNo: string) {
 describe('buildReportsData shared narratives across source procedures', () => {
   it('shows one localized echo report while retaining every source identity', () => {
     const { reportRows } = buildReportsData(
-      [echoReport(), dopplerReport({ conclusion: `  ${REPORT_TEXT.replace('\n', '  \n  ')}  ` })],
+      [echoReport(), dopplerReport({ conclusion: `  ${REPORT_TEXT.replaceAll('\n', '  \n  ')}  ` })],
       [],
       'standardized',
       'medical',

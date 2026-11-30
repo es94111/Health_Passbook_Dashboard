@@ -1,3 +1,4 @@
+import { expandRocheResources } from '@/src/infrastructure/fhir/services/roche-expander'
 import { LocalBundleService } from '@/src/infrastructure/fhir/services/local-bundle.service'
 import { selectCdssClinicalInputs } from '@/features/clinical-decision-support/utils/clinical-record-inputs'
 import { scopeClinicalDataForAi } from '@/src/core/utils/ai-clinical-scope.utils'
@@ -29,4 +30,18 @@ it('retains source identity through Roche contained medication normalization and
   // Existing AI selection keeps encounter diagnoses outside the problem list.
   expect(scoped.conditions).toHaveLength(0)
   expect(scoped.clinicalRecordVariantExclusions).toBeUndefined()
+})
+
+it('leaves a non-Roche list unchanged when its clinical notes mention Roche DIP', () => {
+  const entry = {
+    resourceType: 'List',
+    code: { text: 'Documentation at dip.roche.com', coding: [{ system: 'https://source.example', code: 'clinical' }] },
+    contained: [{ resourceType: 'Condition', id: 'synthetic' }],
+  }
+  const resources = [entry]
+
+  expandRocheResources(resources)
+
+  expect(resources).toEqual([entry])
+  expect(entry.contained).toHaveLength(1)
 })

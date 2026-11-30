@@ -156,6 +156,9 @@ const decodeStoredCredential = async (
       invalid: false,
     }
   } catch (error) {
+    // Keep existing ciphertext intact when browser key storage is temporarily
+    // unavailable. A later hydration can retry with the same device key.
+    if (error instanceof Error && error.name === 'CredentialDeviceKeyUnavailableError') throw error
     console.warn(`Failed to decrypt ${label}:`, error)
     return { raw, value: null, needsEncryption: false, invalid: true }
   }

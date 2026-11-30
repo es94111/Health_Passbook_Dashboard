@@ -1,6 +1,6 @@
 # SRS — 健康存摺臨床工作區（MediPrisma 本地複製版）系統需求規格
 
-> 版號：**4.1.0**｜程式基線：MediPrisma/mediprisma-app（master @ `313fe14`，Apache-2.0）本地複製修改版
+> 版號：**4.1.1**｜程式基線：MediPrisma/mediprisma-app（master @ `313fe14`，Apache-2.0）本地複製修改版
 > 本文件依本 repo 慣例維護版本歷程（8.2）；發版時 `scripts/release/check-version.mjs`
 > 會驗證 `changelog.json`、本表與標籤一致。
 
@@ -85,6 +85,7 @@
 
 | 版號 | 日期 | 說明 |
 |---|---|---|
+| 4.1.1 | 2026-11-30 | 更新公開依賴並修復已知安全告警，新增品質檢查與 CodeQL |
 | 4.1.0 | 2026-11-16 | Google 登入改為自架 OIDC＋PostgreSQL session；應用文件與自架 AI 代理使用本專案 session，不依賴 Firebase Auth／Firestore |
 | 4.0.2 | 2026-11-16 | Docker 執行期組態注入（Google 登入／自架 AI 以環境變數設定，免重建映像） |
 | 4.0.1 | 2026-11-16 | README 增補「專案來源與修改聲明」：補上相對上游 313fe14 的修改清單 |

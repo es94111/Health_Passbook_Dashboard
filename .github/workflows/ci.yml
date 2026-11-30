@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Lint, typecheck, tests and static build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Check lockfile platform entries
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || github.sha }}
+        run: |
+          if [[ "$BASE_SHA" == 0000000000000000000000000000000000000000 ]]; then
+            npm run check:lockfile
+          else
+            npm run check:lockfile -- --against "$BASE_SHA"
+          fi
+
+      - name: Install public dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Lint source
+        run: npm run lint -- --max-warnings=0
+
+      - name: Check types
+        run: npm run typecheck
+
+      - name: Test optional package configuration
+        run: npm run test:optional
+
+      - name: Run Jest
+        run: npm test -- --ci --runInBand
+
+      - name: Verify static export
+        run: npm run build:gh

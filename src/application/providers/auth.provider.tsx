@@ -13,6 +13,7 @@ import { clearSmartSession } from '@/src/infrastructure/fhir/client/fhir-client.
 import { purgeAiResultCaches } from '@/src/infrastructure/cache/encrypted-session-cache'
 import { notifyBundleChanged } from '@/src/shared/utils/reset-on-bundle-change'
 import { serializeLocalBundleMutation } from '@/src/infrastructure/fhir/services/local-bundle-mutation-queue'
+import { waitForGuestTemplateStorageWrites } from "@/src/shared/utils/template-device-storage"
 
 import { setUserProps, trackEvent } from '@/src/application/telemetry/usage-analytics'
 import {
@@ -186,6 +187,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signInWithGoogle = async () => {
     setLoading(true)
+    await waitForGuestTemplateStorageWrites()
     window.location.assign(new URL('/api/auth/google', window.location.origin).toString())
   }
 
@@ -205,8 +207,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       reportedUidRef.current = null
 
       useAiConfigStore.getState().clearAllKeys()
-      clearSessionKey()
       clearSmartSession()
+      await clearSessionKey().catch(error => {
+        console.warn('Failed to clear device credential key', error)
+      })
 
       await serializeLocalBundleMutation(async () => {
         const importId = LocalBundleService.getActiveImportId()

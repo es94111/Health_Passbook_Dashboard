@@ -8,6 +8,7 @@ export const dynamic = 'force-dynamic'
 const MAX_REQUEST_BYTES = 2_000_000
 const MAX_QUERY_RESULTS = 500
 const MAX_QUERY_SCAN = 20_000
+const TEMPLATE_IMPORTS = 'chatTemplateImports'
 const ADMIN_EMAIL = 'voho0000@gmail.com'
 const jsonHeaders = { 'cache-control': 'no-store' }
 
@@ -307,7 +308,7 @@ async function canWrite(
   if (actor.admin) return true
   if (!actor.user) return false
   if (parts[0] === 'users') {
-    return parts[1] === actor.user.uid && parts[2] !== 'memberships' && parts[2] !== 'usage'
+    return parts[1] === actor.user.uid && parts[2] !== 'memberships' && parts[2] !== 'usage' && parts[2] !== TEMPLATE_IMPORTS
   }
   if (parts[0] === 'sharedPrompts' && parts.length === 2) {
     if (operation.kind === 'set' && !current) return next?.authorId === actor.user.uid && !next.tenantId
@@ -406,7 +407,13 @@ async function validVotePair(
     && voteWrite.data?.requestId === requestId
 }
 
-async function applyWrites(client: PoolClient, actor: Actor, writes: WriteOperation[], transaction: boolean): Promise<void> {
+async function applyWrites(
+  client: PoolClient,
+  actor: Actor,
+  writes: WriteOperation[],
+  transaction: boolean,
+  insertOnly = false,
+): Promise<void> {
   if (!writes.length || writes.length > 500) fail(400, 'Invalid number of writes')
   const uniquePaths = [...new Set(writes.map(write => write.path))].sort()
   const currentByPath = new Map<string, JsonRecord | null>()
@@ -427,15 +434,50 @@ async function applyWrites(client: PoolClient, actor: Actor, writes: WriteOperat
     if (!next) {
       await client.query('DELETE FROM app_documents WHERE collection_path = $1 AND document_id = $2', [parsed.collectionPath, parsed.id])
     } else {
+      const conflict = insertOnly
+        ? 'DO NOTHING'
+        : 'DO UPDATE SET data = EXCLUDED.data, revision = app_documents.revision + 1, updated_at = NOW()'
       await client.query(
         `INSERT INTO app_documents (collection_path, document_id, data, revision, updated_at)
          VALUES ($1, $2, $3::jsonb, 1, NOW())
-         ON CONFLICT (collection_path, document_id) DO UPDATE SET data = EXCLUDED.data,
-           revision = app_documents.revision + 1, updated_at = NOW()`,
+         ON CONFLICT (collection_path, document_id) ${conflict}`,
         [parsed.collectionPath, parsed.id, JSON.stringify(next)],
       )
     }
   }
+}
+
+async function importChatTemplates(
+  client: PoolClient,
+  actor: Actor,
+  uid: string,
+  migrationId: unknown,
+  writes: WriteOperation[],
+): Promise<Response> {
+  if (typeof migrationId !== 'string' || !/^[a-zA-Z0-9_-]{1,96}$/.test(migrationId) ||
+      !writes.length || writes.length > 500) {
+    fail(400, 'Invalid chat template import')
+  }
+  const ownTemplates = `users/${uid}/chatTemplates`
+  if (writes.some(write => {
+    const path = documentPath(write.path)
+    return path.collectionPath !== ownTemplates || write.kind !== 'set' || write.merge
+  }) || new Set(writes.map(write => write.path)).size !== writes.length) {
+    fail(400, 'Invalid chat template import writes')
+  }
+
+  // The marker and template writes commit together. The unique document key
+  // serializes concurrent attempts, including retries after a lost response.
+  const claimed = await client.query(
+    `INSERT INTO app_documents (collection_path, document_id, data)
+     VALUES ($1, $2, '{}'::jsonb)
+     ON CONFLICT (collection_path, document_id) DO NOTHING`,
+    [`users/${uid}/${TEMPLATE_IMPORTS}`, migrationId],
+  )
+  if (claimed.rowCount === 0) return json({ applied: false })
+
+  await applyWrites(client, actor, writes, false, true)
+  return json({ applied: true })
 }
 
 async function handle(request: Request): Promise<Response> {
@@ -460,7 +502,9 @@ async function handle(request: Request): Promise<Response> {
         return json({ documents })
       })
     }
-    if (operation !== 'write' && operation !== 'transaction') fail(400, 'Unknown operation')
+    if (operation !== 'write' && operation !== 'transaction' && operation !== 'importChatTemplates') {
+      fail(400, 'Unknown operation')
+    }
     if (!isSameOriginWrite(request)) fail(403, 'Invalid request origin')
     const user = await getAppUser(request)
     if (!user) fail(401, 'Sign-in required')
@@ -469,6 +513,9 @@ async function handle(request: Request): Promise<Response> {
     const writes = writesRaw.map(parseWrite)
     return await withDatabaseTransaction(async client => {
       const actor = await actorFor(client, user)
+      if (operation === 'importChatTemplates') {
+        return importChatTemplates(client, actor, user.uid, body.migrationId, writes)
+      }
       if (operation === 'transaction') {
         if (!Array.isArray(body.reads) || body.reads.length > 500) fail(400, 'Invalid transaction reads')
         const reads = body.reads.map(read => {

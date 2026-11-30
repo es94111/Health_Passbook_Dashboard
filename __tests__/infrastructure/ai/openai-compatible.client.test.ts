@@ -784,7 +784,7 @@ describe('OpenAI-compatible browser client', () => {
     await expect(testOpenAiCompatibleAgentCapability(profile, { fetchImpl }))
       .resolves.toMatchObject({
         status: 'inconclusive',
-        reason: expect.stringContaining('tool-call'),
+        reason: expect.stringContaining('getDataOverview'),
       })
     expect(fetchImpl).toHaveBeenCalledTimes(1)
   })

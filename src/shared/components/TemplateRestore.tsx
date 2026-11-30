@@ -8,6 +8,7 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { useLanguage } from "@/src/application/providers/language.provider"
+import { encryptTemplateData, readDeviceTemplateData } from "@/src/shared/utils/template-device-storage"
 
 interface TemplateRestoreProps<T extends { id: string }> {
   storageKey: string
@@ -26,21 +27,20 @@ function notifyBackupChange(storageKey: string) {
   window.dispatchEvent(new CustomEvent(TEMPLATE_BACKUP_CHANGE_EVENT, { detail: storageKey }))
 }
 
-function readValidBackup<T extends { id: string }>(
+async function readValidBackup<T extends { id: string }>(
   storageKey: string,
   nameKey: keyof T,
   promptKey: keyof T,
-): { version: 1; items: T[] } | null {
+): Promise<{ raw: string; items: T[] } | null> {
   try {
-    const raw = window.localStorage.getItem(storageKey)
-    if (!raw) return null
-    const backup = JSON.parse(raw)
-    if (backup.version !== 1 || !Array.isArray(backup.items) || !backup.items.length ||
+    const stored = await readDeviceTemplateData(storageKey)
+    const backup = stored?.value as { version?: number; items?: unknown } | undefined
+    if (!stored || !backup || backup.version !== 1 || !Array.isArray(backup.items) || !backup.items.length ||
       !backup.items.every((item: T) => item && typeof item.id === "string" &&
         typeof item[nameKey] === "string" && typeof item[promptKey] === "string")) {
       return null
     }
-    return backup
+    return { raw: stored.raw, items: backup.items }
   } catch {
     return null
   }
@@ -61,19 +61,23 @@ export function TemplateRestore<T extends { id: string }>({
   const [error, setError] = useState("")
 
   useEffect(() => {
-    const refreshBackupAvailability = () => {
-      setHasBackup(readValidBackup<T>(storageKey, nameKey, promptKey) !== null)
+    let revision = 0
+    const refreshBackupAvailability = async () => {
+      const current = ++revision
+      const backup = await readValidBackup<T>(storageKey, nameKey, promptKey)
+      if (current === revision) setHasBackup(backup !== null)
     }
-    refreshBackupAvailability()
+    void refreshBackupAvailability()
     const handleStorage = (event: StorageEvent) => {
-      if (event.key === storageKey) refreshBackupAvailability()
+      if (event.key === storageKey) void refreshBackupAvailability()
     }
     const handleLocalBackupChange = (event: Event) => {
-      if ((event as CustomEvent<string>).detail === storageKey) refreshBackupAvailability()
+      if ((event as CustomEvent<string>).detail === storageKey) void refreshBackupAvailability()
     }
     window.addEventListener("storage", handleStorage)
     window.addEventListener(TEMPLATE_BACKUP_CHANGE_EVENT, handleLocalBackupChange)
     return () => {
+      revision += 1
       window.removeEventListener("storage", handleStorage)
       window.removeEventListener(TEMPLATE_BACKUP_CHANGE_EVENT, handleLocalBackupChange)
     }
@@ -105,7 +109,10 @@ export function TemplateRestore<T extends { id: string }>({
         ))
         // Repeated resets must not overwrite the pre-restore backup.
         if (!alreadyDefault) {
-          window.localStorage.setItem(storageKey, JSON.stringify({ version: 1, items }))
+          const currentBackup = window.localStorage.getItem(storageKey)
+          const encrypted = await encryptTemplateData(storageKey, { version: 1, items })
+          if (window.localStorage.getItem(storageKey) !== currentBackup) throw new Error("Template backup changed")
+          window.localStorage.setItem(storageKey, encrypted)
           setHasBackup(true)
           notifyBackupChange(storageKey)
         }
@@ -126,7 +133,7 @@ export function TemplateRestore<T extends { id: string }>({
     setIsSaving(true)
     setError("")
     try {
-      const backup = readValidBackup<T>(storageKey, nameKey, promptKey)
+      const backup = await readValidBackup<T>(storageKey, nameKey, promptKey)
       if (!backup) {
         setHasBackup(false)
         toast.info(s.templateRestoreNoBackup, { id: storageKey })
@@ -144,7 +151,8 @@ export function TemplateRestore<T extends { id: string }>({
         }
         return template as T
       })
-      if (await applyReplacement(restored, s.templateRestoreRecovered)) {
+      if (await applyReplacement(restored, s.templateRestoreRecovered) &&
+          window.localStorage.getItem(storageKey) === backup.raw) {
         window.localStorage.removeItem(storageKey)
         setHasBackup(false)
         notifyBackupChange(storageKey)

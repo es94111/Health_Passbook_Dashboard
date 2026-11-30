@@ -36,7 +36,9 @@ test('both physician notes, diagnoses and pending orders reach default AI docume
   expect(excluded.documentReferences).toEqual([])
 })
 
-test('CDSS reads the same SOAP narrative and preserves both diagnosis references/ranks', () => {
+const testWithCare = process.env.TEST_OPTIONAL_CARE === 'installed' ? test : test.skip
+
+testWithCare('CDSS reads the same SOAP narrative and preserves both diagnosis references/ranks', () => {
   const conditions = ['I10', 'E11.9'].map((code, index) => FhirMapper.toCondition({
     resourceType: 'Condition', id: `dx-${index}`, code: { coding: [{ system: 'http://hl7.org/fhir/sid/icd-10-cm', code }] },
     subject: { reference: 'Patient/synthetic' }, category: [{ coding: [{ code: 'encounter-diagnosis' }] }],

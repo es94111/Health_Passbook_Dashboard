@@ -1,13 +1,9 @@
 import { AF_STROKE } from '@/features/medical-calculator/calculators/af-stroke'
 import { CALCULATORS } from '@/features/medical-calculator/calculators'
 import { RENAL } from '@/features/medical-calculator/calculators/renal'
-import { applyAfCalculatorResults } from '@/features/clinical-decision-support/utils/af-calculators'
-import {
-  ATRIAL_FIBRILLATION_GUIDELINE_PACK as PACK,
-  assessAfStrokeRisk,
-  collectAfCalculatorInputs,
-  type CdssPatientProfile,
-} from '@voho0000/personalized-care'
+import type { CdssPatientProfile } from '@voho0000/personalized-care'
+
+const describeWithCare = process.env.TEST_OPTIONAL_CARE === 'installed' ? describe : describe.skip
 const va = AF_STROKE.find((c) => c.id === 'cha2ds2-va')!,
   vasc = AF_STROKE.find((c) => c.id === 'cha2ds2-vasc')!,
   cg = RENAL.find((c) => c.id === 'crcl-cockcroft-gault')!
@@ -24,7 +20,7 @@ const p: CdssPatientProfile = {
     serumCreatinine: { numericValue: 1, unit: 'mg/dL', zh: '1 mg/dL', en: '1 mg/dL' },
   },
 }
-describe('AF medical calculators and CDSS handoff', () => {
+describe('AF medical calculators', () => {
   it('registers each calculator exactly once in the medical-calculator list', () => {
     for (const id of ['cha2ds2-va', 'cha2ds2-vasc', 'crcl-cockcroft-gault'])
       expect(CALCULATORS.filter((c) => c.id === id)).toHaveLength(1)
@@ -75,22 +71,34 @@ describe('AF medical calculators and CDSS handoff', () => {
     expect(va.compute({ ...negatives, age: '40', htn: 'maybe' })).toBeNull()
     expect(cg.compute({ age: '140', weight: '60', scr: '1', sex: 'male' })).toBeNull()
   })
+})
+
+describeWithCare('CDSS handoff for AF medical calculators', () => {
+  let applyAfCalculatorResults: typeof import('@/features/clinical-decision-support/utils/af-calculators').applyAfCalculatorResults
+  let pack: typeof import('@voho0000/personalized-care')
+
+  beforeAll(async () => {
+    const calculators = await import('@/features/clinical-decision-support/utils/af-calculators')
+    applyAfCalculatorResults = calculators.applyAfCalculatorResults
+    pack = await import('@voho0000/personalized-care')
+  })
+
   it('hands the calculator result unchanged to the pack and keeps provenance', () => {
     const out = applyAfCalculatorResults(p),
-      values = collectAfCalculatorInputs(p, 'en').values
+      values = pack.collectAfCalculatorInputs(p, 'en').values
     for (const calc of [va, vasc, cg]) {
       const direct = calc.compute(values[calc.id as keyof typeof values])!
       expect(out.medicalCalculatorResults?.[calc.id]?.numericValue).toBe(direct.numericValue)
       expect(out.medicalCalculatorResults?.[calc.id]?.version).toBe(calc.version)
     }
-    expect(assessAfStrokeRisk(out, 'zh-TW')).toMatchObject({ va: 3, vasc: 4, complete: false })
+    expect(pack.assessAfStrokeRisk(out, 'zh-TW')).toMatchObject({ va: 3, vasc: 4, complete: false })
     const changed = applyAfCalculatorResults({ ...out, afClinicalAnswers: { stroke: true } })
-    expect(assessAfStrokeRisk(changed, 'zh-TW').va).toBe(5)
+    expect(pack.assessAfStrokeRisk(changed, 'zh-TW').va).toBe(5)
     const excluded = applyAfCalculatorResults({
       ...changed,
       evidenceOverrides: { 'af-stroke:stroke': false },
     })
-    expect(assessAfStrokeRisk(excluded, 'zh-TW').va).toBe(3)
+    expect(pack.assessAfStrokeRisk(excluded, 'zh-TW').va).toBe(3)
   })
   it('uses LVEF ≤40 and type 1 diabetes evidence as calculator inputs', () => {
     const out = applyAfCalculatorResults({
@@ -101,7 +109,7 @@ describe('AF medical calculators and CDSS handoff', () => {
         type1DiabetesDiagnosis: { zh: 'E10', en: 'E10' },
       },
     })
-    expect(assessAfStrokeRisk(out, 'en').va).toBe(5)
+    expect(pack.assessAfStrokeRisk(out, 'en').va).toBe(5)
   })
   it('passes unrounded CrCl and deletes results after missing/disabled inputs', () => {
     const direct = cg.compute({ age: '82', weight: '55', scr: '1', sex: 'female' })!
@@ -132,7 +140,7 @@ describe('AF medical calculators and CDSS handoff', () => {
   })
   it('recomputes the clinical recommendation from a calculator result', () => {
     const profile = applyAfCalculatorResults(p)
-    const anticoag = PACK.build({ profile, locale: 'en' }).recommendations.find(
+    const anticoag = pack.ATRIAL_FIBRILLATION_GUIDELINE_PACK.build({ profile, locale: 'en' }).recommendations.find(
       (r) => r.id === 'af-anticoagulation-concordance',
     )!
     expect(anticoag.status).toBe('actionable')

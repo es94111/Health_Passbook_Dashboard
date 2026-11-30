@@ -88,16 +88,26 @@ export async function readKvSecret(path) {
   return (await res.json()).data?.data ?? {}
 }
 
+export function formatGithubEnvironment(entries) {
+  return entries.map(([name, value]) => {
+    if (!/^[a-z_][a-z0-9_]*$/i.test(name) || /[\r\n\0]/.test(value)) {
+      throw new Error('OpenBao 欄位無法寫入 GitHub Actions 環境')
+    }
+    return `${name}=${value}`
+  }).join('\n') + '\n'
+}
+
 async function main() {
   if (!env('OPENBAO_ADDR')) {
     console.log('（未設定 OPENBAO_ADDR：跳過，沿用環境變數）')
     return
   }
   const data = await readKvSecret(options.path)
-  const lines = Object.entries(data).map(([key, value]) => `${options.prefix}${key}=${String(value)}`)
+  const entries = Object.entries(data).map(([key, value]) => [`${options.prefix}${key}`, String(value)])
+  const lines = entries.map(([name, value]) => `${name}=${value}`)
   if (options.githubEnv) {
     if (!process.env.GITHUB_ENV) throw new Error('--github-env 需要在 GitHub Actions 中執行')
-    appendFileSync(process.env.GITHUB_ENV, lines.join('\n') + '\n')
+    appendFileSync(process.env.GITHUB_ENV, formatGithubEnvironment(entries))
     console.log(`✔ 已寫入 ${lines.length} 個變數到 GITHUB_ENV（前綴 "${options.prefix}"）`)
   } else if (options.dotenv) {
     writeFileSync(options.dotenv, lines.join('\n') + '\n', { mode: 0o600 })

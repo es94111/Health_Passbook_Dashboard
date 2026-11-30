@@ -4,7 +4,7 @@
 import { useAudience } from "@/src/application/providers/audience.provider"
 import { useGalleryImport } from "@/features/prompt-gallery/hooks/useGalleryImport"
 import { gallerySourceKey } from "@/src/shared/utils/gallery-template.utils"
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
 import { AlertCircle, Info, Maximize2, MessageSquareDashed, SquarePen, X } from "lucide-react"
 import { useLanguage } from "@/src/application/providers/language.provider"
@@ -136,7 +136,7 @@ function useRuntimeBoundaryGuard(identity: string, credential: string | null) {
 
 export default function MedicalChat() {
   const { audience } = useAudience()
-  const { t } = useLanguage()
+  const { t, locale } = useLanguage()
   const { user, isAnonymous, loading: authLoading } = useAuth()
   // The chat's own persisted pick, already key-gated (what will actually run).
   // Picked in-panel (header strip; toolbar in expanded mode), not in Settings.
@@ -185,7 +185,15 @@ export default function MedicalChat() {
   const cloudChatHistoryEnabled = !!user && !isCustomEndpoint &&
     !runtimeTransitionPending
   const { systemPrompt, updateSystemPrompt, resetSystemPrompt, isCustomPrompt } = useSystemPrompt()
-  const { addTemplate, updateTemplate, saveTemplates, templates } = useChatTemplates()
+  const {
+    addTemplate,
+    updateTemplate,
+    saveTemplates,
+    templates,
+    isLoading: templatesLoading,
+    isSaving: templatesSaving,
+    isImporting: templatesImporting,
+  } = useChatTemplates()
   const input = useChatInput()
   const imageUpload = useImageUpload()
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -199,7 +207,20 @@ export default function MedicalChat() {
   const [localModeNoticeDismissed, setLocalModeNoticeDismissed] = useState(false)
   
   // Prompt Gallery state
-  const [showPromptGallery, setShowPromptGallery] = useState(false)
+  const [openGalleryScope, setOpenGalleryScope] = useState<string | null>(null)
+  const galleryScope = JSON.stringify([user?.uid ?? null, audience, locale])
+  const galleryAvailable = !authLoading && !templatesLoading && !templatesImporting
+  const canBrowseGallery = galleryAvailable && !templatesSaving
+  const showPromptGallery = canBrowseGallery && openGalleryScope === galleryScope
+  // Gallery callbacks may outlive the render that opened the dialog.
+  const activeGalleryScope = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    activeGalleryScope.current = showPromptGallery ? galleryScope : null
+    return () => { activeGalleryScope.current = null }
+  }, [galleryScope, showPromptGallery])
+  const setShowPromptGallery = (open: boolean) => {
+    setOpenGalleryScope(open && canBrowseGallery ? galleryScope : null)
+  }
   const [showTemplateManager, setShowTemplateManager] = useState(false)
   
   // Auth Dialog state
@@ -643,7 +664,9 @@ export default function MedicalChat() {
   }, [chat.latestExecution])
 
   const galleryImport = useGalleryImport({
-    scope: `${user?.uid ?? 'guest'}:${audience}:chat`,
+    // A save pauses writes but preserves the copy action for this scope.
+    scope: galleryAvailable ? galleryScope : '',
+    mutationBlocked: templatesSaving,
     items: templates.map(item => ({ ...item, title: item.label })),
     add: value => addTemplate({ label: value.title, content: value.content, sourcePromptKey: value.sourcePromptKey, sourcePromptFingerprint: value.sourcePromptFingerprint, sourcePromptVersion: value.sourcePromptVersion }),
     update: (id, value) => updateTemplate(id, { label: value.title, content: value.content, sourcePromptFingerprint: value.sourcePromptFingerprint, sourcePromptVersion: value.sourcePromptVersion }),
@@ -651,7 +674,7 @@ export default function MedicalChat() {
     insert: content => { input.insertTextWithTrim(content); scrollTextareaToBottom() },
   })
   const handleSelectPrompt = (prompt: SharedPrompt, useAs?: PromptType, onImported?: () => void) => {
-    if (useAs === 'summary') return
+    if (!showPromptGallery || activeGalleryScope.current !== galleryScope || useAs === 'summary') return
     setShowPromptGallery(false)
     galleryImport.importPrompt({ title: prompt.title, content: prompt.prompt, sourcePromptKey: gallerySourceKey(prompt), sourcePromptVersion: prompt.version ?? 1 }, onImported)
   }
@@ -791,6 +814,7 @@ export default function MedicalChat() {
             onTemplateChange={template.setSelectedTemplateId}
             hasTemplateContent={!!template.selectedTemplate?.content?.trim()}
             onOpenGallery={() => setShowPromptGallery(true)}
+            galleryLoading={!canBrowseGallery}
             onManageTemplates={() => setShowTemplateManager(true)}
             onModelSelect={handleModelSelect}
             showModelPicker={isExpanded}
