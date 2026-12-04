@@ -105,7 +105,7 @@
     "@types/pg": "^8.23.1",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19",
-    "eslint": "^9.39.5",
+    "eslint": "^10.16.0",
     "eslint-config-next": "^16.4.6",
     "fake-indexeddb": "6.2.8",
     "gh-pages": "^6.3.0",
