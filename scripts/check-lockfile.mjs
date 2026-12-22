@@ -67,11 +67,28 @@ function parentKey(key) {
   return at === -1 ? '' : key.slice(0, at)
 }
 
-const referencedNow = new Set()
-for (const entry of Object.values(currentPackages)) {
+/** Package name → lockfile keys of the entries that depend on it. */
+const dependents = new Map()
+for (const [key, entry] of Object.entries(currentPackages)) {
   for (const field of ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']) {
-    for (const name of Object.keys(entry?.[field] ?? {})) referencedNow.add(name)
+    for (const name of Object.keys(entry?.[field] ?? {})) {
+      if (!dependents.has(name)) dependents.set(name, [])
+      dependents.get(name).push(key)
+    }
   }
+}
+
+/**
+ * Whether anything could still resolve the entry at `key`. Node looks upwards,
+ * so `a/node_modules/x` is visible only to `a` and what is nested inside it; a
+ * dependent elsewhere in the tree resolves to another copy. Matching on the
+ * name alone flags leftovers npm was right to drop, and every Dependabot PR
+ * then fails over entries nothing installs.
+ */
+function isReferenced(key) {
+  const parent = parentKey(key)
+  return (dependents.get(packageName(key)) ?? [])
+    .some((from) => parent === '' || from === parent || from.startsWith(`${parent}/`))
 }
 
 // npm also drops the platform *fields* of entries it keeps — `libc` on the
@@ -97,10 +114,7 @@ const removed = []
 for (const key of missing) {
   const entry = baselinePackages[key]
   const platformSpecific = entry?.optional === true || entry?.os !== undefined || entry?.cpu !== undefined
-  const parent = parentKey(key)
-  const stillReachable = (parent === '' || currentPackages[parent] !== undefined)
-    && referencedNow.has(packageName(key))
-  if (platformSpecific && stillReachable) pruned.push(key)
+  if (platformSpecific && isReferenced(key)) pruned.push(key)
   else removed.push(key)
 }
 
