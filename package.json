@@ -84,6 +84,12 @@
     "@jest/reporters": {
       "glob": "^15.0.0"
     },
+    "@types/jsdom": {
+      "parse5": "$parse5"
+    },
+    "jsdom": {
+      "parse5": "$parse5"
+    },
     "jest-config": {
       "glob": "^15.0.0"
     },
