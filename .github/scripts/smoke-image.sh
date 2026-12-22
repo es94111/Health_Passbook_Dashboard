@@ -10,7 +10,7 @@ container="nhi-smoke"
 index="$(mktemp)"
 
 cleanup() {
-  docker logs "$container" 2>/dev/null || true
+  docker logs "$container" 2>&1 || true
   docker rm -f "$container" >/dev/null 2>&1 || true
   rm -f "$index"
 }

@@ -61,7 +61,7 @@ jobs:
             "### npm audit", "",
             "| 套件 | 嚴重度 | 可修復 |", "| --- | --- | --- |",
             (.vulnerabilities // {} | to_entries[]
-              | "| \(.key) | \(.value.severity) | \(if .value.fixAvailable == true then "是" elif .value.fixAvailable then "需跨主版本" else "否" end) |")
+              | "| \(.key) | \(.value.severity) | \(if .value.fixAvailable | type == "object" and .isSemVerMajor then "需跨主版本" elif .value.fixAvailable then "是" else "否" end) |")
           ' "$RUNNER_TEMP/npm-audit-root.json" >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
 

@@ -56,6 +56,21 @@ test('reports a nested platform entry its parent subtree still depends on', () =
   assert.ok(report.stderr.includes(`- ${nested}\n`))
 })
 
+test('restores in one pass an entry whose only dependent was pruned with it', () => {
+  const wasm = 'node_modules/css-wasm32'
+  const baseline = {
+    'node_modules/css': { version: '2.0.0', optionalDependencies: { 'css-wasm32': '2.0.0' } },
+    [wasm]: { version: '2.0.0', optional: true, cpu: ['wasm32'], dependencies: { core: '1.0.0' } },
+    [`${wasm}/node_modules/core`]: { version: '1.0.0', optional: true, dependencies: { threads: '1.0.0' } },
+    [`${wasm}/node_modules/threads`]: { version: '1.0.0', optional: true },
+  }
+  const { [wasm]: kept, 'node_modules/css': css } = baseline
+  const current = { 'node_modules/css': css, [wasm]: kept }
+  assert.equal(check(baseline, current).status, 1)
+  assert.deepEqual(check(baseline, current, '--fix').packages, baseline)
+  assert.deepEqual(check(baseline, { 'node_modules/css': css }, '--fix').packages, baseline)
+})
+
 test('accepts dropping a nested leftover that only the top-level copy references', () => {
   const kept = {
     'node_modules/css': css('2.0.0'),

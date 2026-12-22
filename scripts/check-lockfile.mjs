@@ -69,7 +69,7 @@ function parentKey(key) {
 
 /** Package name → lockfile keys of the entries that depend on it. */
 const dependents = new Map()
-for (const [key, entry] of Object.entries(currentPackages)) {
+function addDependent(key, entry) {
   for (const field of ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']) {
     for (const name of Object.keys(entry?.[field] ?? {})) {
       if (!dependents.has(name)) dependents.set(name, [])
@@ -77,6 +77,7 @@ for (const [key, entry] of Object.entries(currentPackages)) {
     }
   }
 }
+for (const [key, entry] of Object.entries(currentPackages)) addDependent(key, entry)
 
 /**
  * Whether anything could still resolve the entry at `key`. Node looks upwards,
@@ -109,14 +110,19 @@ for (const [key, entry] of Object.entries(currentPackages)) {
 
 const missing = Object.keys(baselinePackages).filter((key) => currentPackages[key] === undefined)
 
+// npm can drop a platform entry together with the entries only it depended on,
+// so each one found to be pruned counts as a dependent for the next pass.
 const pruned = []
-const removed = []
-for (const key of missing) {
+let candidates = missing.filter((key) => {
   const entry = baselinePackages[key]
-  const platformSpecific = entry?.optional === true || entry?.os !== undefined || entry?.cpu !== undefined
-  if (platformSpecific && isReferenced(key)) pruned.push(key)
-  else removed.push(key)
+  return entry?.optional === true || entry?.os !== undefined || entry?.cpu !== undefined
+})
+for (let found = candidates.filter(isReferenced); found.length > 0; found = candidates.filter(isReferenced)) {
+  pruned.push(...found)
+  for (const key of found) addDependent(key, baselinePackages[key])
+  candidates = candidates.filter((key) => !found.includes(key))
 }
+const removed = missing.filter((key) => !pruned.includes(key))
 
 if (removed.length > 0 && !quiet) {
   console.log(`check-lockfile: ${removed.length} entr${removed.length === 1 ? 'y is' : 'ies are'} gone and nothing references ${removed.length === 1 ? 'it' : 'them'} — treated as an intentional removal`)
