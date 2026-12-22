@@ -8,9 +8,8 @@ COPY package.json package-lock.json .npmrc ./
 RUN npm ci --no-audit --no-fund
 
 # ── Stage 2: Build Next.js app (standalone output) ───────────────────────────
-FROM node:26-alpine AS build
-WORKDIR /app
-COPY --from=deps /app/node_modules ./node_modules
+# Extends the deps stage instead of copying node_modules into a fresh one.
+FROM deps AS build
 COPY . .
 RUN npm run build
 

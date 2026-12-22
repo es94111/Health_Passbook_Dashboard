@@ -45,7 +45,7 @@ npm run packages:ci
 npm run typecheck
 npm run lint -- --max-warnings=0
 npm run test:optional
-npm test -- --ci --runInBand
+npm test -- --ci
 npm run build:gh
 ```
 
