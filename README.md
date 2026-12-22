@@ -1,7 +1,7 @@
 # 醫析 MediPrisma · SMART on FHIR（本地複製版）
 
-**目前版本：4.1.1** — 本 repo 自訂版號（上游識別 0.51.1 之程式基線）。
-4.1.1 更新依賴並新增品質檢查。4.1.0 改為自架 Google OIDC＋PostgreSQL session／文件儲存，登入不再依賴 Firebase Auth；4.0.2 Docker 執行期組態注入；4.0.1 README 增補修改清單；4.0.0 專案轉換為 MediPrisma 本地複製版（自架 AI、OpenBao 金鑰管理與自動輪換、移除測試與模擬資料、維持原本 GitHub CI）。
+**目前版本：4.1.2** — 本 repo 自訂版號（上游識別 0.51.1 之程式基線）。
+4.1.2 更新依賴並加快 CI 與映像發佈；4.1.1 更新依賴並新增品質檢查；4.1.0 改為自架 Google OIDC＋PostgreSQL session／文件儲存，登入不再依賴 Firebase Auth；4.0.2 Docker 執行期組態注入；4.0.1 README 增補修改清單；4.0.0 專案轉換為 MediPrisma 本地複製版（自架 AI、OpenBao 金鑰管理與自動輪換、移除測試與模擬資料、維持原本 GitHub CI）。
 
 > ## 專案來源與修改聲明
 >
@@ -165,12 +165,12 @@ npm run dev
 | `npm run lint` | 程式檢查 |
 | `npm run typecheck` | 依已安裝套件檢查型別；完整環境仍涵蓋測試 |
 | `npm test` | Jest 單元與元件測試 |
-| `npm run test:optional` | 檢查公開模式與選用套件的建置設定 |
+| `npm run test:optional` | 檢查公開模式與選用套件的建置設定，以及 lockfile 檢查工具 |
 | `npm run check:lockfile` | 檢查跨平台 lockfile 完整性 |
 
 **依賴維護**：現有套件版本更新使用 `npm run bump:dep -- <package> <version>`；新增／移除或更動依賴樹時使用 `npm run packages:install` 及對應包裝腳本，避免直接 `npm install` 遺失 Linux 所需的 lockfile 項目。詳見 [AGENTS.md](AGENTS.md)。
 
-PR 會執行 lint、型別檢查、Jest、靜態匯出和 Docker 啟動測試。`main` 與 `v*` Tag 會建置並發布 Docker 映像，Tag 另會建立 GitHub Release。靜態匯出製品可以自行部署，安全回應標頭須由託管平台設定。
+PR 會執行 lint、型別檢查、Jest、靜態匯出、依賴弱點檢查和 Docker 啟動測試；沒有更動映像內容時略過 Docker 測試。`main` 與 `v*` Tag 會在原生 amd64、arm64 runner 建置，兩者都通過啟動測試才發布 Docker 映像，Tag 另會建立 GitHub Release。靜態匯出製品可以自行部署，安全回應標頭須由託管平台設定。
 
 ### SMART on FHIR 註冊
 

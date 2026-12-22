@@ -20,6 +20,7 @@ permissions:
 jobs:
   # PR 只擋「這次新引入」的弱點。main 既有的弱點與 PR 內容無關，
   # 由下方 npm-audit 在 main 與每週排程回報。
+  # 更新後的版本若仍有已知弱點，即使舊版本就有同一項，也視為新引入。
   dependency-review:
     name: Dependency review
     if: github.event_name == 'pull_request'
@@ -49,7 +50,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
 

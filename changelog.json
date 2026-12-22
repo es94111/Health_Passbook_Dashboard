@@ -1,6 +1,30 @@
 {
-  "currentVersion": "4.1.1",
+  "currentVersion": "4.1.2",
   "releases": [
+    {
+      "version": "4.1.2",
+      "date": "2026-12-22",
+      "title": "依賴安全更新與 CI／映像發佈流程改善",
+      "type": "fixed",
+      "changes": [
+        {
+          "tag": "fixed",
+          "text": "更新 Next.js、AI SDK、Firebase、Radix UI 等公開依賴，並修復 cross-spawn、websocket-driver、ws、semver、minimatch 與 parse5 的已知弱點，npm audit 告警歸零。"
+        },
+        {
+          "tag": "improved",
+          "text": "Docker 映像改在原生 amd64 與 arm64 環境分別建置，兩者都通過啟動測試後才發佈標籤。"
+        },
+        {
+          "tag": "improved",
+          "text": "PR 檢查改為平行執行，並檢查是否引入有已知弱點的依賴；Dependabot 更新依類型合併成單一 PR。"
+        },
+        {
+          "tag": "fixed",
+          "text": "修正 lockfile 檢查誤擋正常的依賴更新，以及部分測試因寫死日期而隨時間失敗的問題。"
+        }
+      ]
+    },
     {
       "version": "4.1.1",
       "date": "2026-11-30",

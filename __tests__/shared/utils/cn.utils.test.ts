@@ -107,5 +107,14 @@ describe('CN Utilities', () => {
       expect(result).toContain('w-[200px]')
       expect(result).toContain('h-[100px]')
     })
+
+    it('should keep an earlier line height when a font size follows it (Tailwind v4)', () => {
+      expect(cn('leading-none font-semibold', 'text-base')).toBe('leading-none font-semibold text-base')
+      expect(cn('leading-none', 'text-[13px]')).toBe('leading-none text-[13px]')
+    })
+
+    it('should let a font size with its own line height replace the earlier one', () => {
+      expect(cn('leading-none', 'text-sm/6')).toBe('text-sm/6')
+    })
   })
 })
