@@ -13,6 +13,10 @@ jest.mock('@/src/application/providers/data-selection.provider', () => ({ useDat
 jest.mock('@/src/application/providers/language.provider', () => ({ useLanguage: () => ({ locale: 'en' }) }))
 jest.mock('@/src/shared/hooks/use-now.hook', () => ({ useNow: () => Date.parse('2026-10-03') }))
 
+// The 3m lab window reads the wall clock, so pin it to the mocked useNow().
+beforeEach(() => jest.useFakeTimers({ now: Date.parse('2026-10-03') }))
+afterEach(() => jest.useRealTimers())
+
 it('keeps unresolved report and observation payloads out of actual registry-generated AI context', () => {
   ensureCategoriesInitialized()
   const resources: any[] = [{ resourceType: 'Patient', id: 'synthetic' }]

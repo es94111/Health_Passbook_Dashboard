@@ -12,6 +12,10 @@ describe('filterEncounterRecords milestone floor', () => {
   ]
   const data = { encounters }
 
+  // The 6m window reads the wall clock, so pin it beside the fixture dates.
+  beforeEach(() => jest.useFakeTimers({ now: Date.parse('2026-09-01') }))
+  afterEach(() => jest.useRealTimers())
+
   it('keeps admissions and ER visits within 24 months of the newest visit even outside a 6m window', () => {
     const kept = filterEncounterRecords(encounters, '6m', data).map((e) => e.id)
     expect(kept).toContain('amb-new')

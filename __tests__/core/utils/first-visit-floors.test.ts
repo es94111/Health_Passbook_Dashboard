@@ -17,6 +17,10 @@ const report = (id: string, date: string, text: string) => ({
 })
 
 describe('first-visit floors in the AI scope', () => {
+  // The 6m windows read the wall clock, so pin it beside the fixture dates.
+  beforeEach(() => jest.useFakeTimers({ now: Date.parse('2026-07-01') }))
+  afterEach(() => jest.useRealTimers())
+
   it('keeps the latest prescribing analyte from outside the lab window (within 24 months)', () => {
     const input: any = {
       encounters: [{ id: 'e1', class: { code: 'AMB' }, period: { start: '2026-07-01' } }],

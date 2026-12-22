@@ -3,6 +3,10 @@ import { LocalBundleService } from '@/src/infrastructure/fhir/services/local-bun
 import { ALL_DATA_FILTERS, ALL_DATA_SELECTION } from '@/src/shared/constants/data-selection.constants'
 import { GenerateClinicalContextUseCase } from '@/src/core/use-cases/clinical-context/generate-clinical-context.use-case'
 
+// The 3m lab window reads the wall clock, so pin it beside the fixture dates.
+beforeEach(() => jest.useFakeTimers({ now: Date.parse('2026-10-02') }))
+afterEach(() => jest.useRealTimers())
+
 function input() {
   const resources: any[] = [{ resourceType: 'Patient', id: 'synthetic' }, { resourceType: 'Observation', id: 'recent', status: 'final', category: [{ coding: [{ code: 'laboratory' }] }], code: { coding: [{ system: 'http://loinc.org', code: '2951-2' }] }, effectiveDateTime: '2026-10-01', valueQuantity: { value: 140 } }]
   for (const version of ['1', '2']) {
