@@ -12,9 +12,10 @@
  * lockfile with the last committed one and put back what npm dropped.
  *
  * Only *optional* entries are restored, and only while something in the new
- * lockfile still depends on them. Removing a dependency on purpose therefore
- * stays possible: its entries are not optional, or nothing references them any
- * more, and either way they are reported rather than resurrected.
+ * lockfile, or an entry restored with them, still depends on them. Removing a
+ * dependency on purpose therefore stays possible: its entries are not optional,
+ * or nothing references them any more, and either way they are reported rather
+ * than resurrected.
  *
  *   node scripts/check-lockfile.mjs                 # report, exit 1 on pruning
  *   node scripts/check-lockfile.mjs --fix           # restore and rewrite

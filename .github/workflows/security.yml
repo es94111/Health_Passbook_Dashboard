@@ -20,6 +20,7 @@ permissions:
 jobs:
   # PR 只擋「這次新引入」的弱點。main 既有的弱點與 PR 內容無關，
   # 由下方 npm-audit 在 main 與每週排程回報。
+  # 更新後的版本若仍有已知弱點，即使舊版本就有同一項，也視為新引入。
   dependency-review:
     name: Dependency review
     if: github.event_name == 'pull_request'
