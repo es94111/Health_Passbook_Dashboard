@@ -5,8 +5,18 @@ on:
     branches: [main]
     tags: ['v*']
   # PR 只驗證 image 可建置並通過 smoke test，不推送任何映像。
+  # 排除的路徑與 .dockerignore 一致：這些檔案不會進入映像。
   pull_request:
     branches: [main]
+    paths:
+      - '**'
+      - '!.agents/**'
+      - '!.claude/**'
+      - '!.github/**'
+      - '!__tests__/**'
+      - '!docs/**'
+      - '.github/workflows/docker-publish.yml'
+      - '.github/scripts/smoke-image.sh'
   workflow_dispatch:
 
 # 同一個 ref 只保留最新一次發佈；PR 驗證則取消舊的以節省 runner 時間。
@@ -23,74 +33,145 @@ permissions:
 
 jobs:
   smoke:
-    name: Build and smoke-test PR image
+    name: Build and smoke-test PR image (${{ matrix.arch }})
     if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
+      # 直接用 runner 內建的 Docker：PR 每次都會改到原始碼層，
+      # 另開 buildx builder 與上傳快取的時間比省下的還多。
+      - name: Build image
+        run: docker build --tag nhi-dashboard:ci-smoke .
+
+      - name: Smoke test image
+        run: bash .github/scripts/smoke-image.sh nhi-dashboard:ci-smoke
+
+  # 各架構在原生 runner 建置，通過 smoke test 後只以 digest 推到 GHCR；
+  # 兩個架構都成功才由 publish job 掛上標籤，標籤不會指到半套映像。
+  build:
+    name: Build image (${{ matrix.arch }})
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+
+      # 標籤發版前先確認 changelog.json／SRS.md 已同步，避免發佈沒有紀錄的版本。
+      - name: Verify release version
+        if: github.ref_type == 'tag'
+        run: node scripts/release/check-version.mjs "$GITHUB_REF_NAME"
+
+      - name: Resolve GHCR image name
+        id: image
+        run: echo "ghcr=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${IMAGE_NAME}" >> "$GITHUB_OUTPUT"
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - name: Build image
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # 這裡只取映像 labels；tags 兩行決定 version label，正式標籤由 publish job 產生。
+      - name: Docker labels
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ steps.image.outputs.ghcr }}
+          labels: |
+            org.opencontainers.image.title=Health Passbook Dashboard
+            org.opencontainers.image.description=NHI health passbook dashboard with end-to-end encrypted storage
+            org.opencontainers.image.url=https://github.com/${{ github.repository }}
+            org.opencontainers.image.documentation=https://github.com/${{ github.repository }}#readme
+          tags: |
+            type=semver,pattern={{version}}
+            type=ref,event=branch
+
+      - name: Build image for smoke test
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          platforms: linux/amd64
           load: true
           tags: nhi-dashboard:ci-smoke
+          labels: ${{ steps.meta.outputs.labels }}
           provenance: false
-          cache-from: type=gha
-          cache-to: type=gha,mode=min
+          cache-from: type=gha,scope=image-${{ matrix.arch }}
 
-      # 以真正建置出的 image 啟動容器，確認 API 與 SPA 都能服務。
       - name: Smoke test image
+        run: bash .github/scripts/smoke-image.sh nhi-dashboard:ci-smoke
+
+      # 沿用同一個 builder 的層，不會重新編譯。標籤發版可讀取 main 寫入的快取。
+      - name: Push by digest
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          labels: ${{ steps.meta.outputs.labels }}
+          outputs: type=image,name=${{ steps.image.outputs.ghcr }},push-by-digest=true,name-canonical=true,push=true
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha,scope=image-${{ matrix.arch }}
+          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=gha,mode=max,scope=image-{0}', matrix.arch) || '' }}
+
+      - name: Save digest
         env:
-          IMAGE: nhi-dashboard:ci-smoke
-          CONTAINER_NAME: nhi-smoke
+          DIGEST: ${{ steps.push.outputs.digest }}
+          ARCH: ${{ matrix.arch }}
         run: |
-          set -euo pipefail
-          cleanup() {
-            docker logs "${CONTAINER_NAME}" 2>/dev/null || true
-            docker rm -f "${CONTAINER_NAME}" >/dev/null 2>&1 || true
-          }
-          trap cleanup EXIT
+          mkdir -p "$RUNNER_TEMP/digests"
+          printf '%s\n' "$DIGEST" > "$RUNNER_TEMP/digests/$ARCH"
 
-          docker run -d --name "${CONTAINER_NAME}" -p 127.0.0.1:3001:3001 \
-            -e NODE_ENV=production \
-            "${IMAGE}"
+      - name: Upload digest
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-digest-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/${{ matrix.arch }}
+          if-no-files-found: error
+          retention-days: 3
 
-          ready=0
-          for _ in $(seq 1 30); do
-            if curl -fsS --max-time 5 -o /dev/null http://127.0.0.1:3001/version.json 2>/dev/null; then
-              ready=1
-              break
-            fi
-            sleep 2
-          done
-          if [ "${ready}" -ne 1 ]; then
-            echo "::error::/version.json 未在 60 秒內回應"
-            exit 1
-          fi
-
-          curl -fsS --max-time 10 -o "$RUNNER_TEMP/smoke-index.html" http://127.0.0.1:3001/
-          grep -qi '<!doctype html' "$RUNNER_TEMP/smoke-index.html"
-          echo "✔ 容器啟動、首頁與 /version.json 皆正常"
-
-  build:
-    name: Build and publish image
-    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+  publish:
+    name: Publish multi-arch image
+    needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 15
     permissions:
       contents: read
       packages: write
       id-token: write
-
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -112,11 +193,6 @@ jobs:
           OPENBAO_AUTH_METHOD: jwt
           OPENBAO_JWT_ROLE: ${{ vars.OPENBAO_JWT_ROLE || 'github-actions' }}
         run: node scripts/openbao/fetch-secrets.mjs --path kv/ci/dockerhub --env-prefix OPENBAO_ --github-env
-
-      # 標籤發版前先確認 changelog.json／SRS.md 已同步，避免發佈沒有紀錄的版本。
-      - name: Verify release version
-        if: github.ref_type == 'tag'
-        run: node scripts/release/check-version.mjs "$GITHUB_REF_NAME"
 
       - name: Resolve image names
         id: images
@@ -151,10 +227,6 @@ jobs:
             echo "::warning::未設定 DOCKERHUB_USERNAME，本次只發佈到 GHCR。"
           fi
 
-      # arm64 映像在 amd64 runner 上需要 QEMU 模擬。
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
-
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
@@ -177,11 +249,6 @@ jobs:
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ steps.images.outputs.images }}
-          labels: |
-            org.opencontainers.image.title=Health Passbook Dashboard
-            org.opencontainers.image.description=NHI health passbook dashboard with end-to-end encrypted storage
-            org.opencontainers.image.url=https://github.com/${{ github.repository }}
-            org.opencontainers.image.documentation=https://github.com/${{ github.repository }}#readme
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}},enable=${{ !contains(github.ref_name, '-') }}
@@ -191,19 +258,30 @@ jobs:
             type=ref,event=branch
             type=sha,format=long
 
-      - name: Build and push
-        id: build
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      - name: Download digests
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          context: .
-          platforms: ${{ env.RELEASE_PLATFORMS }}
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          provenance: mode=max
-          sbom: true
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          pattern: image-digest-*
+          path: ${{ runner.temp }}/digests
+          merge-multiple: true
+
+      # 將兩個架構的 digest 合成一份多架構映像，並一次掛上所有標籤（含 Docker Hub）。
+      - name: Tag multi-arch image
+        id: manifest
+        env:
+          GHCR_IMAGE: ${{ steps.images.outputs.ghcr_image }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          set -euo pipefail
+          tags=()
+          while IFS= read -r tag; do
+            if [ -n "$tag" ]; then tags+=(--tag "$tag"); fi
+          done <<< "$TAGS"
+          docker buildx imagetools create "${tags[@]}" \
+            "${GHCR_IMAGE}@$(cat "$RUNNER_TEMP/digests/amd64")" \
+            "${GHCR_IMAGE}@$(cat "$RUNNER_TEMP/digests/arm64")"
+          digest="$(docker buildx imagetools inspect "${tags[1]}" --format '{{.Manifest.Digest}}')"
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
 
       # job outputs 只要含 secret 值（例如 Docker Hub 帳號）就會被 GitHub 丟棄，
       # 因此改用 artifact 把映像資訊傳給 release job。
@@ -212,7 +290,7 @@ jobs:
           GHCR_IMAGE: ${{ steps.images.outputs.ghcr_image }}
           DOCKERHUB_IMAGE: ${{ steps.images.outputs.dockerhub_image }}
           TAGS: ${{ steps.meta.outputs.tags }}
-          DIGEST: ${{ steps.build.outputs.digest }}
+          DIGEST: ${{ steps.manifest.outputs.digest }}
         run: |
           jq -n \
             --arg ghcr_image "$GHCR_IMAGE" \
@@ -233,7 +311,7 @@ jobs:
         if: always()
         env:
           TAGS: ${{ steps.meta.outputs.tags }}
-          DIGEST: ${{ steps.build.outputs.digest }}
+          DIGEST: ${{ steps.manifest.outputs.digest }}
         run: |
           {
             echo "### Docker image"
@@ -248,7 +326,7 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    needs: build
+    needs: publish
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -265,7 +343,7 @@ jobs:
         with:
           node-version: 22
 
-      # 映像資訊由 build job 的 artifact 取得，避免 job outputs 因含 secret 值被丟棄。
+      # 映像資訊由 publish job 的 artifact 取得，避免 job outputs 因含 secret 值被丟棄。
       - name: Download image metadata
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

@@ -79,7 +79,7 @@ repo 提交的 `.npmrc` 不含憑證；開發者與 CI 由 `NODE_AUTH_TOKEN` 提
 
 院內離線版在建置階段下載套件，產出的靜態檔已包含規則，執行時不需要連外。
 
-公開 CI 直接安裝公開依賴。需要完整功能的受控建置可在安裝步驟以 `NODE_AUTH_TOKEN` 提供具 `read:packages` 權限的憑證。Dependabot 存取 GitHub Packages 使用套件管理員授予的 Actions 讀取權限，可參考 [GitHub 的設定說明](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/manage-your-dependency-security/configure-access-to-private-registries#configuring-private-github-hosted-registries)。
+公開 CI 直接安裝公開依賴。需要完整功能的受控建置可在安裝步驟以 `NODE_AUTH_TOKEN` 提供具 `read:packages` 權限的憑證。Dependabot 存取 GitHub Packages 使用套件管理員授予的 Actions 讀取權限，可參考 [GitHub 的設定說明](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/manage-your-dependency-security/configure-access-to-private-registries#configuring-private-github-hosted-registries)。本 repo 尚未取得這項授權，因此 `.github/dependabot.yml` 忽略 `@voho0000/*`，版本更新改用 `npm run bump:dep`；取得授權後移除該項忽略設定即可。
 
 ## 無私有 repo 權限的安裝與部署
 

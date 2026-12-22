@@ -9,15 +9,32 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    # Private first-party packages move with `npm run bump:dep`. Dependabot has
+    # no GitHub Packages grant for them, so trying fails the whole weekly run.
+    # Drop this entry once the packages grant this repository access.
+    ignore:
+      - dependency-name: "@voho0000/*"
     groups:
       # Batch low-risk updates into a single PR to cut review noise.
       minor-and-patch:
         update-types:
           - minor
           - patch
+      # Security fixes arrive outside the weekly schedule, one PR per package
+      # unless they have a group of their own.
+      security:
+        applies-to: security-updates
+        patterns:
+          - "*"
 
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    groups:
+      # github/codeql-action/init and /analyze must share one version, so
+      # separate PRs for them can never pass.
+      actions:
+        patterns:
+          - "*"

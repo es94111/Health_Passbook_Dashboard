@@ -26,7 +26,7 @@
     "loop:log": "node scripts/loop/log.mjs",
     "lint": "eslint .",
     "typecheck": "node scripts/typecheck.mjs",
-    "test:optional": "node --test scripts/__tests__/optional-install.test.mjs scripts/__tests__/app-version.test.mjs",
+    "test:optional": "node --test scripts/__tests__/optional-install.test.mjs scripts/__tests__/app-version.test.mjs scripts/__tests__/check-lockfile.test.mjs",
     "release:tag": "bash scripts/release/tag-release.sh"
   },
   "dependencies": {

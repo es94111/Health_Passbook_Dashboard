@@ -67,11 +67,29 @@ function parentKey(key) {
   return at === -1 ? '' : key.slice(0, at)
 }
 
-const referencedNow = new Set()
-for (const entry of Object.values(currentPackages)) {
+/** Package name → lockfile keys of the entries that depend on it. */
+const dependents = new Map()
+function addDependent(key, entry) {
   for (const field of ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']) {
-    for (const name of Object.keys(entry?.[field] ?? {})) referencedNow.add(name)
+    for (const name of Object.keys(entry?.[field] ?? {})) {
+      if (!dependents.has(name)) dependents.set(name, [])
+      dependents.get(name).push(key)
+    }
   }
+}
+for (const [key, entry] of Object.entries(currentPackages)) addDependent(key, entry)
+
+/**
+ * Whether anything could still resolve the entry at `key`. Node looks upwards,
+ * so `a/node_modules/x` is visible only to `a` and what is nested inside it; a
+ * dependent elsewhere in the tree resolves to another copy. Matching on the
+ * name alone flags leftovers npm was right to drop, and every Dependabot PR
+ * then fails over entries nothing installs.
+ */
+function isReferenced(key) {
+  const parent = parentKey(key)
+  return (dependents.get(packageName(key)) ?? [])
+    .some((from) => parent === '' || from === parent || from.startsWith(`${parent}/`))
 }
 
 // npm also drops the platform *fields* of entries it keeps — `libc` on the
@@ -92,17 +110,19 @@ for (const [key, entry] of Object.entries(currentPackages)) {
 
 const missing = Object.keys(baselinePackages).filter((key) => currentPackages[key] === undefined)
 
+// npm can drop a platform entry together with the entries only it depended on,
+// so each one found to be pruned counts as a dependent for the next pass.
 const pruned = []
-const removed = []
-for (const key of missing) {
+let candidates = missing.filter((key) => {
   const entry = baselinePackages[key]
-  const platformSpecific = entry?.optional === true || entry?.os !== undefined || entry?.cpu !== undefined
-  const parent = parentKey(key)
-  const stillReachable = (parent === '' || currentPackages[parent] !== undefined)
-    && referencedNow.has(packageName(key))
-  if (platformSpecific && stillReachable) pruned.push(key)
-  else removed.push(key)
+  return entry?.optional === true || entry?.os !== undefined || entry?.cpu !== undefined
+})
+for (let found = candidates.filter(isReferenced); found.length > 0; found = candidates.filter(isReferenced)) {
+  pruned.push(...found)
+  for (const key of found) addDependent(key, baselinePackages[key])
+  candidates = candidates.filter((key) => !found.includes(key))
 }
+const removed = missing.filter((key) => !pruned.includes(key))
 
 if (removed.length > 0 && !quiet) {
   console.log(`check-lockfile: ${removed.length} entr${removed.length === 1 ? 'y is' : 'ies are'} gone and nothing references ${removed.length === 1 ? 'it' : 'them'} — treated as an intentional removal`)

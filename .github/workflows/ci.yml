@@ -14,11 +14,12 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# 三個 job 平行執行，任一項失敗都不會擋住其他項目的結果。
 jobs:
-  quality:
-    name: Lint, typecheck, tests and static build
+  static:
+    name: Lockfile, lint and types
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -46,16 +47,59 @@ jobs:
         run: npm ci --no-audit --no-fund
 
       - name: Lint source
-        run: npm run lint -- --max-warnings=0
+        run: npm run lint -- --max-warnings=0 --concurrency=auto
 
       - name: Check types
         run: npm run typecheck
 
-      - name: Test optional package configuration
+      - name: Test build and lockfile scripts
         run: npm run test:optional
 
+  test:
+    name: Jest
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # lab-category-differential 會從 git 取出基準版本比對，需要完整歷史。
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install public dependencies
+        run: npm ci --no-audit --no-fund
+
       - name: Run Jest
-        run: npm test -- --ci --runInBand
+        env:
+          # 測試預設找 origin/master，本 repo 沒有該分支；未指定時會略過比對。
+          LAB_DIFF_BASE: ${{ github.event.pull_request.base.sha }}
+        run: npm test -- --ci --maxWorkers=100%
+
+  static-export:
+    name: Static export build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install public dependencies
+        run: npm ci --no-audit --no-fund
 
       - name: Verify static export
         run: npm run build:gh

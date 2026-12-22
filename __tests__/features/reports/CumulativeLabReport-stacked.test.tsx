@@ -58,6 +58,8 @@ describe('CumulativeLabReport 直式 (stacked) layout', () => {
     })
   })
 
+  afterEach(() => jest.useRealTimers())
+
   it('is the default layout and renders every category as a section', () => {
     // A fresh device has no persisted preference — 直式 must be what opens.
     useCumulativeReportPrefsStore.persist?.clearStorage?.()
@@ -139,6 +141,8 @@ describe('CumulativeLabReport 直式 (stacked) layout', () => {
   })
 
   it('changes how many rows every section shows from the range selector', () => {
+    // 最近一年 reads the wall clock, so pin it beside the fixture dates.
+    jest.useFakeTimers({ now: new Date(2026, 8, 28, 10) })
     render(<CumulativeLabReport observations={crpObservations(5)} />, { wrapper: TestProviders })
 
     fireEvent.click(screen.getAllByRole('radio', { name: '最新一筆' })[0])

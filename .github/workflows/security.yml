@@ -18,8 +18,28 @@ permissions:
   contents: read
 
 jobs:
+  # PR 只擋「這次新引入」的弱點。main 既有的弱點與 PR 內容無關，
+  # 由下方 npm-audit 在 main 與每週排程回報。
+  dependency-review:
+    name: Dependency review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Review dependency changes
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: low
+          fail-on-scopes: runtime, development, unknown
+
   npm-audit:
     name: npm audit (root)
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -34,7 +54,16 @@ jobs:
           node-version: 24
 
       - name: Audit dependencies
-        run: npm audit --audit-level=low --json > "$RUNNER_TEMP/npm-audit-root.json"
+        run: |
+          status=0
+          npm audit --audit-level=low --json > "$RUNNER_TEMP/npm-audit-root.json" || status=$?
+          jq -r '
+            "### npm audit", "",
+            "| 套件 | 嚴重度 | 可修復 |", "| --- | --- | --- |",
+            (.vulnerabilities // {} | to_entries[]
+              | "| \(.key) | \(.value.severity) | \(if .value.fixAvailable | type == "object" and .isSemVerMajor then "需跨主版本" elif .value.fixAvailable then "是" else "否" end) |")
+          ' "$RUNNER_TEMP/npm-audit-root.json" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
 
       - name: Upload audit report
         if: always()
@@ -49,6 +78,7 @@ jobs:
     # GITHUB_TOKEN 對 fork PR 只有唯讀權限，因此只在同 repo 的 PR 與 main 上執行。
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: write
