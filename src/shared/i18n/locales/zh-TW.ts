@@ -2666,7 +2666,7 @@ export const zhTW = {
     medcloudDemoDesc: '同一位示範病人的健保雲端病歷版本（去識別化，含近一年檢驗、用藥、檢查報告與餘藥），不需匯入任何檔案即可體驗。',
     smartTitle: '從醫院系統登入 (SMART-on-FHIR)',
     smartDesc: '如果您是從醫院的電子病歷系統透過 SMART-on-FHIR 開啟本應用，會自動載入病人資料，不需手動匯入。',
-    privacyNote: '您的健康資料只會留在這台電腦的瀏覽器。',
+    privacyNote: '從本地匯入的資料會暫存在這台裝置的瀏覽器。',
   },
 
   auth: (() => {

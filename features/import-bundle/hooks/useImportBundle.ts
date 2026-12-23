@@ -13,7 +13,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { LocalBundleService } from '@/src/infrastructure/fhir/services/local-bundle.service'
-import { shouldUseLocalBundle } from '@/src/infrastructure/fhir/client/fhir-client.service'
+import { hasSmartContext, shouldUseLocalBundle } from '@/src/infrastructure/fhir/client/fhir-client.service'
 import {
   purgeAiResultCaches,
   purgeExpiredAiResultCaches,
@@ -54,6 +54,10 @@ export interface UseImportBundleReturn {
   error: string | null
   hasBundle: boolean
   bundleIsActive: boolean
+}
+
+export function canOpenArchivedRecord(): boolean {
+  return !hasSmartContext()
 }
 
 export function useImportBundle(): UseImportBundleReturn {

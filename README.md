@@ -108,6 +108,7 @@ MediPrisma 整合就診、用藥、檢驗與臨床文件，提供來源可回查
 | 資料 | 儲存與傳送方式 |
 |---|---|
 | 本機匯入的完整病歷 | 以 AES-GCM 加密存於瀏覽器 IndexedDB，最長 12 小時；過期於載入時清除，也可手動清除或登出清除 |
+| 個人歷史病歷 | 帳號選單中手動上傳的 JSON 檔案與檔名會由伺服器加密後存於 PostgreSQL，可用同一 Google 帳號跨裝置開啟。啟用方式見下方。 |
 | AI 請求 | 所需病歷內容會送至所選服務；自架 AI 經同源 `/api/ai` 代理，需有效的本專案登入 session，且上游金鑰只在伺服器端／OpenBao |
 | API 金鑰 | 自架 AI 上游金鑰不送入瀏覽器；其他 BYO 服務依各自連線模式處理，瀏覽器公開的 proxy 配對值不能視為秘密 |
 | 登入與應用資料 | Google OIDC 登入由本專案處理；使用者、session 及應用文件透過同源 API 存於 PostgreSQL，不使用 Firebase Auth／Firestore 作為登入或應用文件儲存 |
@@ -153,6 +154,16 @@ npm run dev
    容器以 `OPENBAO_ADDR`、`OPENBAO_ROLE_ID`、`OPENBAO_SECRET_ID` 連線；不要把 OAuth client secret 或資料庫密碼提交到 Git。`GOOGLE_CLIENT_SECRET`／`DATABASE_URL` 僅適合本機開發或未啟用 OpenBao 的環境變數備援。
 
 應用登入使用 Google OIDC Authorization Code＋PKCE，並以 HttpOnly、SameSite cookie 維持 PostgreSQL session。登入 API 需要 Node.js standalone server 與 PostgreSQL；GitHub Pages 等靜態匯出無法提供本專案的登入／資料 API。`NEXT_PUBLIC_` 變數會進入瀏覽器程式，不能用來保存私密金鑰。Firebase 組態仍可供選用的 Functions／App Check／外部整合使用，但不提供本專案登入或 PostgreSQL 文件儲存。
+
+### 啟用個人歷史病歷
+
+1. 在有 Google 登入及 PostgreSQL 的自架服務設定 `MEDICAL_ARCHIVE_OWNER_EMAIL`，填入自己的 Google 帳號電子郵件。伺服器核對 Google 已驗證的信箱，並用 Google 帳號的固定識別碼限制每筆病歷的存取。正式環境使用 HTTPS。
+2. 用 `openssl rand -hex 32` 產生獨立的病歷金鑰。將它放進主機的秘密設定 `MEDICAL_ARCHIVE_KEY`，或在 OpenBao 的 `kv/apps/mediprisma/medical-archive` 加入 `key` 欄位，並設定 `OPENBAO_MEDICAL_ARCHIVE_KEY_PATH=kv/apps/mediprisma/medical-archive/key`。金鑰不能提交到 Git，也不要與資料庫備份放在同一處。使用 OpenBao 時，這個欄位需保留原值，請勿加入 AI 金鑰的自動輪換排程。
+3. 重啟服務後，登入並選擇右上角的「帳號 → 歷史病歷」，上傳單一病人的 FHIR Bundle 或健康存摺 SDK JSON。單檔上限 32 MiB，每個帳號最多 100 份、合計 256 MiB。反向代理若有流量限制，須允許這個路由接收有效大小的請求。
+
+同一帳號可以跨裝置開啟已儲存的病歷。病歷庫保存原始 JSON，包含原檔中的識別資料。伺服器會為已授權的讀取解密，PostgreSQL 及其備份儲存的是檔案密文，病歷 API 回應禁止快取。如果主機與資料庫分開部署，請讓 PostgreSQL 連線使用可驗證的 TLS。使用 AI 功能時會沿用原本的資料傳送流程。
+
+要還原病歷庫，需要 PostgreSQL 備份及當時使用的金鑰。更換部署時保留金鑰，還原流程宜先用測試病歷確認。刪除會移除系統可存取的伺服器副本，既有備份依備份保存期限淘汰。此裝置已開啟的病歷可以用「清除本地資料」移除。
 
 ### 常用指令
 

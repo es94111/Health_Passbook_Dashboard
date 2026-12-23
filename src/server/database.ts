@@ -52,6 +52,15 @@ export async function ensureDatabaseSchema(): Promise<void> {
         PRIMARY KEY (collection_path, document_id)
       );
       CREATE INDEX IF NOT EXISTS app_documents_path_idx ON app_documents(collection_path);
+      CREATE TABLE IF NOT EXISTS medical_archive_records (
+        owner_uid TEXT NOT NULL REFERENCES app_users(uid) ON DELETE CASCADE,
+        id UUID NOT NULL,
+        encrypted_name BYTEA NOT NULL,
+        encrypted_file BYTEA NOT NULL,
+        size_bytes INTEGER NOT NULL CHECK (size_bytes > 0),
+        uploaded_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (owner_uid, id)
+      );
     `).then(() => undefined).catch((error) => {
       schemaReady = undefined
       throw error

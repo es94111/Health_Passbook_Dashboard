@@ -1,11 +1,12 @@
-import { getAppUser } from '@/src/server/auth'
+import { getAppUser, isMedicalArchiveOwner } from '@/src/server/auth'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
 export async function GET(request: Request): Promise<Response> {
   try {
-    return Response.json({ user: await getAppUser(request) }, {
+    const user = await getAppUser(request)
+    return Response.json({ user, medicalArchiveAvailable: isMedicalArchiveOwner(user) }, {
       headers: { 'cache-control': 'no-store' },
     })
   } catch {

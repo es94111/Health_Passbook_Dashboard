@@ -1,12 +1,13 @@
 // Header Authentication Button Component
 'use client'
 
-import { useState, useSyncExternalStore } from 'react'
+import { useRef, useState, useSyncExternalStore } from 'react'
 import { Button } from '@/components/ui/button'
 import { useLanguage } from '@/src/application/providers/language.provider'
 import { useAuth } from '@/src/application/providers/auth.provider'
 import { AuthDialog } from './AuthDialog'
-import { LogIn, User, Info, Gift, Loader2 } from 'lucide-react'
+import { Archive, LogIn, User, Info, Gift, Loader2 } from 'lucide-react'
+import { MedicalArchiveDialog } from '@/features/import-bundle/components/MedicalArchiveDialog'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -43,11 +44,12 @@ function MiniUsageRow({ label, used, limit }: { label: string; used: number; lim
 }
 
 export function HeaderAuthButton() {
-  const { t } = useLanguage()
+  const { t, locale } = useLanguage()
   const {
     user,
     isAnonymous,
     loading,
+    medicalArchiveAvailable,
     signOut,
     dailyUsage,
     dailyLimit,
@@ -57,6 +59,8 @@ export function HeaderAuthButton() {
     whisperLimit,
   } = useAuth()
   const [showAuthDialog, setShowAuthDialog] = useState(false)
+  const [showArchive, setShowArchive] = useState(false)
+  const accountTrigger = useRef<HTMLButtonElement>(null)
   const hydrated = useSyncExternalStore(
     subscribeToHydration,
     getClientSnapshot,
@@ -144,9 +148,11 @@ export function HeaderAuthButton() {
   }
 
   return (
+    <>
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button
+          ref={accountTrigger}
           variant="outline"
           size="sm"
           className="h-9 w-auto gap-2 px-3 shadow-none hover:shadow-none max-md:h-[44px] max-md:w-[44px] max-md:p-0 @max-[72rem]:w-9 @max-[72rem]:p-0"
@@ -192,10 +198,20 @@ export function HeaderAuthButton() {
           </div>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
+        {medicalArchiveAvailable && (
+          <DropdownMenuItem className="min-h-[44px] gap-2" onSelect={() => setShowArchive(true)}>
+            <Archive className="h-4 w-4" aria-hidden="true" />
+            {locale === 'en' ? 'Medical record history' : '歷史病歷'}
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem onClick={signOut}>
           {t.auth.signOut}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
+    {medicalArchiveAvailable && showArchive && (
+      <MedicalArchiveDialog onClose={() => setShowArchive(false)} restoreFocus={() => accountTrigger.current?.focus()} />
+    )}
+    </>
   )
 }

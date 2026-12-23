@@ -16,6 +16,11 @@ export interface AppUser {
   emailVerified: boolean
 }
 
+export function isMedicalArchiveOwner(user: AppUser | null): boolean {
+  const owner = process.env.MEDICAL_ARCHIVE_OWNER_EMAIL?.trim().toLowerCase()
+  return Boolean(owner && user?.emailVerified && user.email?.toLowerCase() === owner)
+}
+
 interface OAuthTransaction {
   state: string
   nonce: string

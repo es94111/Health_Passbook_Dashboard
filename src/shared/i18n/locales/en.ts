@@ -2657,7 +2657,7 @@ export const en = {
     medcloudDemoDesc: 'The same sample patient as seen in NHI MediCloud (de-identified; about a year of labs, medications, exam reports and remaining supply) — explore without importing anything.',
     smartTitle: 'Hospital launch (SMART-on-FHIR)',
     smartDesc: 'If you opened this app from a hospital\'s electronic health record via SMART-on-FHIR, patient data loads automatically — no manual import needed.',
-    privacyNote: 'Your health data stays in your browser on this device.',
+    privacyNote: 'Local imports are temporarily stored in the browser on this device.',
   },
 
   auth: (() => {

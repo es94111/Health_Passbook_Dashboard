@@ -38,6 +38,7 @@ export interface AuthContextType {
   isAnonymous: boolean
   anonymousUid: null
   loading: boolean
+  medicalArchiveAvailable?: boolean
   signInWithGoogle: () => Promise<void>
   signOut: () => Promise<void>
   dailyUsage: number
@@ -66,6 +67,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const isAnonymous = false
   // Keep the same pending state on the server and first client render so auth-dependent text can hydrate.
   const [loading, setLoading] = useState(true)
+  const [medicalArchiveAvailable, setMedicalArchiveAvailable] = useState(false)
   const [dailyUsage, setDailyUsage] = useState(0)
   const [perplexityUsage, setPerplexityUsage] = useState(0)
   const [whisperUsage, setWhisperUsage] = useState(0)
@@ -83,10 +85,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       try {
         const response = await fetch('/api/auth/session', { credentials: 'same-origin', cache: 'no-store' })
         if (!response.ok) throw new Error('Session lookup failed')
-        const payload = await response.json() as { user: User | null }
+        const payload = await response.json() as { user: User | null; medicalArchiveAvailable?: boolean }
         if (!active) return
         const nextUser = payload.user ?? null
         setUser(nextUser)
+        setMedicalArchiveAvailable(Boolean(nextUser && payload.medicalArchiveAvailable))
         setActiveUid(nextUser?.uid ?? null)
         if (nextUser && reportedUidRef.current !== nextUser.uid) {
           reportedUidRef.current = nextUser.uid
@@ -119,6 +122,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } catch {
         if (active) {
           setUser(null)
+          setMedicalArchiveAvailable(false)
           setActiveUid(null)
           setDailyUsage(0)
           setPerplexityUsage(0)
@@ -200,6 +204,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       })
       if (!response.ok) throw new Error('Unable to sign out')
       setUser(null)
+      setMedicalArchiveAvailable(false)
       setActiveUid(null)
       setDailyUsage(0)
       setPerplexityUsage(0)
@@ -229,6 +234,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     isAnonymous,
     anonymousUid: null,
     loading,
+    medicalArchiveAvailable,
     signInWithGoogle,
     signOut,
     dailyUsage,
