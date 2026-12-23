@@ -102,7 +102,7 @@ Medical Summary、Safety、Report Interpretation 等結果可能以加密形式�
 
 瀏覽器端加密不能防禦同 origin 的惡意程式碼、惡意 extension 或已被控制的裝置。
 
-自訂 OpenAI-compatible profiles（Chat Completions URL 會正規化為 Base URL）以 localStorage v2 envelope 保留於目前裝置；最多 10 個。每個 profile 的 model id、transport、endpoint metadata 與各自加密的 optional key 原子保存，不會同步或持久化至 MediPrisma Firebase，直到使用者刪除 profile、清除 app keys 或移除網站資料。只有在使用者明確選擇 Firebase Gateway 時，key 才會在每次請求中暫時經過該 Function。
+自訂 OpenAI-compatible profiles（Chat Completions URL 會正規化為 Base URL）的 model id、transport 與 endpoint metadata 以 localStorage 保留於目前裝置；最多 10 個。各自加密的 optional key 預設只保留到關閉分頁，開啟「記住此裝置」才會存於 localStorage。這些資料不會同步或持久化至 MediPrisma Firebase，直到使用者刪除 profile、清除 app keys 或移除網站資料。只有在使用者明確選擇 Firebase Gateway 時，key 才會在每次請求中暫時經過該 Function。
 
 ### 3.4 偏好與必要狀態
 
@@ -135,7 +135,8 @@ LocalStorage／sessionStorage 也會保存語言、受眾、主題、字級、on
 | 加密 AI cache | 最長 12 小時 |
 | Session API keys | 關閉 session 或登出 |
 | Remembered provider API keys | 直到清除、改保存模式、登出或瀏覽器資料被移除 |
-| 自訂 endpoint profiles／keys | 直到刪除 profile、清除 app keys 或瀏覽器網站資料被移除 |
+| 自訂 endpoint profiles | 直到刪除 profile 或瀏覽器網站資料被移除 |
+| 自訂 endpoint keys | 預設到關閉分頁；選擇記住時直到清除、登出或瀏覽器資料被移除 |
 | 對話紀錄（PostgreSQL 密文） | 直到使用者在 history 刪除或依部署者政策刪除；codebase 無自動 TTL |
 | User templates／modules | 登入時可同步至帳號；訪客保留於目前瀏覽器，直到使用者刪除、重設或移除網站資料 |
 | Shared prompts | 直到作者／管理者刪除或依社群政策移除 |

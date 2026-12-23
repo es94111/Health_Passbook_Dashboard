@@ -20,6 +20,7 @@ const mockEncrypt = jest.mocked(encrypt)
 const mockDecrypt = jest.mocked(decrypt)
 const mockIsEncrypted = jest.mocked(isEncrypted)
 const CONNECTION_STORAGE_KEY = 'openai_compatible_connections_v2'
+const SESSION_KEYS_STORAGE_KEY = 'openai_compatible_session_keys_v1'
 const LEGACY_CONNECTION_STORAGE_KEY = 'openai_compatible_connection_v1'
 
 function deferred<T>() {
@@ -615,7 +616,7 @@ describe('ai-config.store', () => {
       })
     })
 
-    it('persists the custom profile on-device without opting cloud keys into local storage', async () => {
+    it('keeps the endpoint on-device but its key only in this tab unless the user chose to remember', async () => {
       useAiConfigStore.setState({ storageType: 'sessionStorage' })
       const secret = 'hospital-secret-key'
 
@@ -637,8 +638,10 @@ describe('ai-config.store', () => {
         profile: { modelId: 'hospital-model', contextWindowTokens: 65536 },
       })
       expect(storedConnection.profile).not.toHaveProperty('apiKey')
-      expect(storedConnection.encryptedApiKey).toMatch(/^ciphertext:/)
-      expect(storedRaw).not.toContain(secret)
+      expect(storedConnection.encryptedApiKey).toBeNull()
+      expect(storedRaw).not.toContain(encryptValue(secret))
+      expect(sessionStorage.getItem(SESSION_KEYS_STORAGE_KEY)).toContain(encryptValue(secret))
+      expect(sessionStorage.getItem(SESSION_KEYS_STORAGE_KEY)).not.toContain(secret)
       expect(localStorage.getItem('openai_compatible_config')).toBeNull()
       expect(localStorage.getItem('openai_compatible_api_key')).toBeNull()
       expect(sessionStorage.getItem('openai_compatible_config')).toBeNull()
@@ -736,7 +739,8 @@ describe('ai-config.store', () => {
       expect(readStoredConnection()).toMatchObject({
         version: 2,
         profileId: 'legacy',
-        encryptedApiKey: encryptValue('hospital-secret-key'),
+        encryptedApiKey: null,
+        keyInSession: true,
       })
       expect(localStorage.getItem(LEGACY_CONNECTION_STORAGE_KEY)).toBeNull()
     })
@@ -756,7 +760,9 @@ describe('ai-config.store', () => {
 
       expect(useAiConfigStore.getState().openAiCompatible.apiKey).toBe('legacy-secret!')
       const migrated = readStoredConnection()
-      expect(migrated.encryptedApiKey).toMatch(/^ciphertext:/)
+      expect(migrated.encryptedApiKey).toBeNull()
+      expect(sessionStorage.getItem(SESSION_KEYS_STORAGE_KEY)).toContain(encryptValue('legacy-secret!'))
+      expect(sessionStorage.getItem(SESSION_KEYS_STORAGE_KEY)).not.toContain('legacy-secret!')
       expect(JSON.stringify(migrated)).not.toContain('legacy-secret!')
       expect(localStorage.getItem('openai_compatible_config')).toBeNull()
       expect(localStorage.getItem('openai_compatible_api_key')).toBeNull()
@@ -1250,6 +1256,80 @@ describe('ai-config.store', () => {
         expect.objectContaining({ profileId: secondId }),
       ])
       expect(localStorage.getItem(CONNECTION_STORAGE_KEY)).not.toContain('updated-secret')
+    })
+  })
+
+  describe('custom endpoint keys follow the remember choice', () => {
+    const endpoint = {
+      enabled: true, baseUrl: 'https://llm.example/v1', modelId: 'model', apiKey: 'endpoint-secret',
+      transport: 'direct' as const, agentMode: 'auto' as const,
+      agentCapability: 'verified' as const, agentCapabilityTestedAt: 1_900_000_000_000,
+    }
+    const cipher = encryptValue('endpoint-secret')
+    const saveForSession = async () => {
+      useAiConfigStore.setState({ storageType: 'sessionStorage' })
+      localStorage.setItem('api_key_storage_type', 'sessionStorage')
+      await useAiConfigStore.getState().setOpenAiCompatibleConfig(endpoint)
+    }
+    const reload = async () => {
+      useAiConfigStore.setState({ openAiCompatibleProfiles: [] })
+      await useAiConfigStore.getState().rehydrateFromBrowserStorage()
+      return useAiConfigStore.getState().openAiCompatibleProfiles[0]
+    }
+
+    it('survives a reload of the same tab', async () => {
+      await saveForSession()
+      expect(await reload()).toMatchObject({ apiKey: 'endpoint-secret', agentCapability: 'verified' })
+    })
+
+    it('is gone after the tab closes, while the endpoint stays', async () => {
+      await saveForSession()
+      sessionStorage.clear()
+      expect(await reload()).toMatchObject({
+        baseUrl: endpoint.baseUrl, apiKey: null, agentCapability: 'unknown',
+      })
+    })
+
+    it('never sends a tab key to an address another tab changed', async () => {
+      await saveForSession()
+      const stored = readStoredConnections()
+      stored.profiles[0].profile.baseUrl = 'https://other.example/v1'
+      localStorage.setItem(CONNECTION_STORAGE_KEY, JSON.stringify(stored))
+      expect(await reload()).toMatchObject({ baseUrl: 'https://other.example/v1', apiKey: null })
+    })
+
+    it('moves a key an earlier version left on the device into the tab', async () => {
+      await useAiConfigStore.getState().setOpenAiCompatibleConfig(endpoint)
+      expect(localStorage.getItem(CONNECTION_STORAGE_KEY)).toContain(cipher)
+      localStorage.setItem('api_key_storage_type', 'sessionStorage')
+      expect(await reload()).toMatchObject({ apiKey: 'endpoint-secret' })
+      expect(localStorage.getItem(CONNECTION_STORAGE_KEY)).not.toContain(cipher)
+      expect(sessionStorage.getItem(SESSION_KEYS_STORAGE_KEY)).toContain(cipher)
+    })
+
+    it('moves with the remember switch in both directions', async () => {
+      await saveForSession()
+      await useAiConfigStore.getState().setStorageType('localStorage')
+      expect(localStorage.getItem(CONNECTION_STORAGE_KEY)).toContain(cipher)
+      expect(sessionStorage.getItem(SESSION_KEYS_STORAGE_KEY)).toBeNull()
+      await useAiConfigStore.getState().setStorageType('sessionStorage')
+      expect(localStorage.getItem(CONNECTION_STORAGE_KEY)).not.toContain(cipher)
+      expect(sessionStorage.getItem(SESSION_KEYS_STORAGE_KEY)).toContain(cipher)
+    })
+
+    it('keeps the other endpoint\'s tab key when one is deleted', async () => {
+      await saveForSession()
+      const id = await useAiConfigStore.getState().addOpenAiCompatibleConfig({ ...endpoint, apiKey: 'second-secret' })
+      useAiConfigStore.getState().deleteOpenAiCompatibleConfig(id)
+      expect(sessionStorage.getItem(SESSION_KEYS_STORAGE_KEY)).not.toContain(encryptValue('second-secret'))
+      expect(await reload()).toMatchObject({ apiKey: 'endpoint-secret' })
+    })
+
+    it('is removed by clearAllKeys', async () => {
+      await saveForSession()
+      useAiConfigStore.getState().clearAllKeys()
+      expect(sessionStorage.getItem(SESSION_KEYS_STORAGE_KEY)).toBeNull()
+      expect(await reload()).toMatchObject({ apiKey: null, agentCapability: 'unknown' })
     })
   })
 

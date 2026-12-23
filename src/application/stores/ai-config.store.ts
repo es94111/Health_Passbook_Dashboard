@@ -85,6 +85,8 @@ const STORAGE_KEYS = {
   OPENAI_COMPATIBLE_CONFIG: 'openai_compatible_config',
   OPENAI_COMPATIBLE_CONNECTION: 'openai_compatible_connection_v1',
   OPENAI_COMPATIBLE_CONNECTIONS: 'openai_compatible_connections_v2',
+  /** Custom endpoint keys for this tab only, used unless the user chose to remember keys. */
+  OPENAI_COMPATIBLE_SESSION_KEYS: 'openai_compatible_session_keys_v1',
   STORAGE_TYPE: 'api_key_storage_type',
 }
 
@@ -245,6 +247,8 @@ interface StoredOpenAiCompatibleProfileV2 {
   profileId: string
   profile: StoredOpenAiCompatibleConfig
   encryptedApiKey: string | null
+  /** The key was saved for one tab session, so this record never holds it. */
+  keyInSession?: true
 }
 
 interface StoredOpenAiCompatibleConnectionsV2 {
@@ -422,6 +426,7 @@ const parseStoredOpenAiCompatibleConnections = (
         profileId,
         profile,
         encryptedApiKey: candidate.encryptedApiKey,
+        ...(candidate.keyInSession === true ? { keyInSession: true as const } : {}),
       })
     }
     return { version: 2, profiles }
@@ -434,6 +439,91 @@ const serializeOpenAiCompatibleConnections = (
   profiles: StoredOpenAiCompatibleProfileV2[],
 ) => JSON.stringify({ version: 2, profiles })
 
+/** A tab's key belongs to the endpoint it was entered for. Another tab may have
+ * edited the shared profile since, and the key must not follow it to a new address. */
+interface SessionEndpointKey {
+  baseUrl: string
+  transport: StoredOpenAiCompatibleConfig['transport']
+  encryptedApiKey: string
+}
+
+const readSessionEndpointKey = (entry: StoredOpenAiCompatibleProfileV2): string | null => {
+  try {
+    const keys = JSON.parse(
+      getStorage('sessionStorage')?.getItem(STORAGE_KEYS.OPENAI_COMPATIBLE_SESSION_KEYS) ?? '{}',
+    ) as Record<string, Partial<SessionEndpointKey>> | null
+    const saved = keys && Object.hasOwn(keys, entry.profileId) ? keys[entry.profileId] : null
+    return saved?.baseUrl === entry.profile.baseUrl
+      && saved.transport === entry.profile.transport
+      && typeof saved.encryptedApiKey === 'string'
+      ? saved.encryptedApiKey
+      : null
+  } catch {
+    return null
+  }
+}
+
+/** Fill in the keys this tab holds. A device record always wins. */
+const withSessionEndpointKeys = (
+  profiles: StoredOpenAiCompatibleProfileV2[],
+): StoredOpenAiCompatibleProfileV2[] => profiles.map((entry) => ({
+  ...entry,
+  encryptedApiKey: entry.encryptedApiKey ?? readSessionEndpointKey(entry),
+}))
+
+/** Endpoint settings stay on the device; keys follow the "remember" choice.
+ * The new copy of a key is always written before the old one is removed. */
+const writeOpenAiCompatibleConnections = (
+  profiles: StoredOpenAiCompatibleProfileV2[],
+  storageType: StorageType,
+) => {
+  const device = getStorage('localStorage')
+  const session = getStorage('sessionStorage')
+  if (!device || !session) return
+
+  const remember = storageType === 'localStorage'
+  const sessionKeys: Record<string, SessionEndpointKey> = {}
+  const deviceProfiles = profiles.map(({ keyInSession, ...entry }) => {
+    if (remember) return entry
+    if (entry.encryptedApiKey) {
+      sessionKeys[entry.profileId] = {
+        baseUrl: entry.profile.baseUrl,
+        transport: entry.profile.transport,
+        encryptedApiKey: entry.encryptedApiKey,
+      }
+    }
+    return {
+      ...entry,
+      encryptedApiKey: null,
+      ...(entry.encryptedApiKey || keyInSession ? { keyInSession: true as const } : {}),
+    }
+  })
+
+  const hasSessionKeys = Object.keys(sessionKeys).length > 0
+  if (hasSessionKeys) {
+    session.setItem(STORAGE_KEYS.OPENAI_COMPATIBLE_SESSION_KEYS, JSON.stringify(sessionKeys))
+  }
+  if (deviceProfiles.length === 0) {
+    device.removeItem(STORAGE_KEYS.OPENAI_COMPATIBLE_CONNECTIONS)
+  } else {
+    device.setItem(
+      STORAGE_KEYS.OPENAI_COMPATIBLE_CONNECTIONS,
+      serializeOpenAiCompatibleConnections(deviceProfiles),
+    )
+  }
+  if (!hasSessionKeys) session.removeItem(STORAGE_KEYS.OPENAI_COMPATIBLE_SESSION_KEYS)
+}
+
+const encryptOpenAiCompatibleProfiles = (
+  profiles: OpenAiCompatibleProfile[],
+): Promise<StoredOpenAiCompatibleProfileV2[]> => Promise.all(profiles
+  .filter((profile) => profile.runtimeOnly !== true)
+  .map(async (profile) => ({
+    profileId: profile.profileId,
+    profile: toStoredOpenAiCompatibleConfig(profile),
+    encryptedApiKey: profile.apiKey ? await encrypt(profile.apiKey) : null,
+  })))
+
 const clearLegacyOpenAiCompatibleStorage = () => {
   getStorage('localStorage')?.removeItem(STORAGE_KEYS.OPENAI_COMPATIBLE_CONNECTION)
   for (const storageType of ['localStorage', 'sessionStorage'] as const) {
@@ -443,33 +533,17 @@ const clearLegacyOpenAiCompatibleStorage = () => {
   }
 }
 
-/** Every endpoint profile and its ciphertext share one versioned localStorage
- * envelope. `setItem` publishes the complete list atomically, avoiding both a
- * profile/key mismatch and partial multi-profile updates. */
+/** Every endpoint profile shares one versioned localStorage envelope, published
+ * by a single `setItem` so a multi-profile update is never partial. */
 const persistOpenAiCompatibleProfilesOnDevice = async (
   profiles: OpenAiCompatibleProfile[],
   expectedRevision: number,
 ) => {
-  const storage = getStorage('localStorage')
-  if (!storage) return
-
-  const storedProfiles = await Promise.all(profiles
-    .filter((profile) => profile.runtimeOnly !== true)
-    .map(async (profile) => ({
-    profileId: profile.profileId,
-    profile: toStoredOpenAiCompatibleConfig(profile),
-    encryptedApiKey: profile.apiKey ? await encrypt(profile.apiKey) : null,
-  })))
+  const storedProfiles = await encryptOpenAiCompatibleProfiles(profiles)
   if (expectedRevision !== customConnectionRevision) throw createStaleOperationError()
 
-  if (storedProfiles.length === 0) {
-    storage.removeItem(STORAGE_KEYS.OPENAI_COMPATIBLE_CONNECTIONS)
-  } else {
-    storage.setItem(
-      STORAGE_KEYS.OPENAI_COMPATIBLE_CONNECTIONS,
-      serializeOpenAiCompatibleConnections(storedProfiles),
-    )
-  }
+  // Read the choice now: it may have changed while the keys were encrypted.
+  writeOpenAiCompatibleConnections(storedProfiles, useAiConfigStore.getState().storageType)
   // The caller checks the same revision again before publishing state. A
   // clear/logout during either async boundary therefore cannot be undone.
   clearLegacyOpenAiCompatibleStorage()
@@ -605,27 +679,19 @@ const persistOpenAiCompatibleProfileDeletion = (
     storage.getItem(STORAGE_KEYS.OPENAI_COMPATIBLE_CONNECTIONS),
   )
   const remainingIds = new Set(remainingProfiles.map((profile) => profile.profileId))
-  const storedProfiles = stored?.profiles.filter((profile) => (
+  const storedProfiles = withSessionEndpointKeys(stored?.profiles.filter((profile) => (
     remainingIds.has(profile.profileId)
-  )) ?? []
-
-  if (storedProfiles.length === 0) {
-    storage.removeItem(STORAGE_KEYS.OPENAI_COMPATIBLE_CONNECTIONS)
-  } else {
-    storage.setItem(
-      STORAGE_KEYS.OPENAI_COMPATIBLE_CONNECTIONS,
-      serializeOpenAiCompatibleConnections(storedProfiles),
-    )
-  }
+  )) ?? [])
+  writeOpenAiCompatibleConnections(storedProfiles, useAiConfigStore.getState().storageType)
   clearLegacyOpenAiCompatibleStorage()
 }
 
 export const useAiConfigStore = create<AiConfigState>()(
   persist(
     (set, get) => ({
-      // Cloud-provider keys use sessionStorage by default for shared-workstation
-      // safety. The explicitly saved custom endpoint is handled independently
-      // and persists as a local profile plus an encrypted credential.
+      // Every key uses sessionStorage by default for shared-workstation safety.
+      // A custom endpoint's address and model stay on the device; its key follows
+      // the same choice as the cloud-provider keys.
       apiKey: null,
       geminiKey: null,
       perplexityKey: null,
@@ -818,6 +884,8 @@ export const useAiConfigStore = create<AiConfigState>()(
         bumpAllCredentialRevisions()
         const migrationFieldRevisions = { ...credentialRevisions }
         const oldType = currentState.storageType
+        const migrationProfiles = currentState.openAiCompatibleProfiles
+        const migrationConnectionRevision = customConnectionRevision
         const keyValues = [
           [STORAGE_KEYS.OPENAI_API_KEY, currentState.apiKey],
           [STORAGE_KEYS.GEMINI_API_KEY, currentState.geminiKey],
@@ -827,11 +895,16 @@ export const useAiConfigStore = create<AiConfigState>()(
         set({ storageTypeChanging: true })
 
         try {
-          const encryptedValues = await Promise.all(keyValues.map(async ([key, value]) => (
-            [key, value ? await encrypt(value) : null] as const
-          )))
+          const [encryptedValues, storedProfiles] = await Promise.all([
+            Promise.all(keyValues.map(async ([key, value]) => (
+              [key, value ? await encrypt(value) : null] as const
+            ))),
+            encryptOpenAiCompatibleProfiles(migrationProfiles),
+          ])
           const revisionsStillCurrent = (
             migrationStorageRevision === storageTypeRevision &&
+            migrationConnectionRevision === customConnectionRevision &&
+            migrationProfiles === get().openAiCompatibleProfiles &&
             migrationFieldRevisions.apiKey === credentialRevisions.apiKey &&
             migrationFieldRevisions.geminiKey === credentialRevisions.geminiKey &&
             migrationFieldRevisions.perplexityKey === credentialRevisions.perplexityKey &&
@@ -845,7 +918,13 @@ export const useAiConfigStore = create<AiConfigState>()(
           const previousDestination = encryptedValues.map(([key]) => (
             [key, newStorage.getItem(key)] as const
           ))
-          const previousPreference = window.localStorage.getItem(STORAGE_KEYS.STORAGE_TYPE)
+          const previousDeviceValues = [
+            STORAGE_KEYS.STORAGE_TYPE,
+            STORAGE_KEYS.OPENAI_COMPATIBLE_CONNECTIONS,
+          ].map((key) => [key, window.localStorage.getItem(key)] as const)
+          const previousSessionKeys = window.sessionStorage.getItem(
+            STORAGE_KEYS.OPENAI_COMPATIBLE_SESSION_KEYS,
+          )
 
           try {
             // Stage the entire destination first. Source values and the saved
@@ -854,17 +933,25 @@ export const useAiConfigStore = create<AiConfigState>()(
               if (encrypted === null) newStorage.removeItem(key)
               else newStorage.setItem(key, encrypted)
             }
+            writeOpenAiCompatibleConnections(storedProfiles, type)
             window.localStorage.setItem(STORAGE_KEYS.STORAGE_TYPE, type)
           } catch (error) {
             try {
+              if (previousSessionKeys === null) {
+                window.sessionStorage.removeItem(STORAGE_KEYS.OPENAI_COMPATIBLE_SESSION_KEYS)
+              } else {
+                window.sessionStorage.setItem(
+                  STORAGE_KEYS.OPENAI_COMPATIBLE_SESSION_KEYS,
+                  previousSessionKeys,
+                )
+              }
               for (const [key, previous] of previousDestination) {
                 if (previous === null) newStorage.removeItem(key)
                 else newStorage.setItem(key, previous)
               }
-              if (previousPreference === null) {
-                window.localStorage.removeItem(STORAGE_KEYS.STORAGE_TYPE)
-              } else {
-                window.localStorage.setItem(STORAGE_KEYS.STORAGE_TYPE, previousPreference)
+              for (const [key, previous] of previousDeviceValues) {
+                if (previous === null) window.localStorage.removeItem(key)
+                else window.localStorage.setItem(key, previous)
               }
             } catch {
               // Best-effort rollback; the untouched source remains authoritative.
@@ -906,7 +993,7 @@ export const useAiConfigStore = create<AiConfigState>()(
             ) ?? null,
           )
           for (const entry of storedConnections?.profiles ?? []) {
-            if (entry.encryptedApiKey) {
+            if (entry.encryptedApiKey || entry.keyInSession) {
               capabilityInvalidatedProfileIds.add(entry.profileId)
             }
           }
@@ -965,10 +1052,12 @@ export const useAiConfigStore = create<AiConfigState>()(
             if (storedConnections) {
               deviceStorage.setItem(
                 STORAGE_KEYS.OPENAI_COMPATIBLE_CONNECTIONS,
-                serializeOpenAiCompatibleConnections(storedConnections.profiles.map((entry) => ({
+                serializeOpenAiCompatibleConnections(storedConnections.profiles.map((
+                  { keyInSession, ...entry },
+                ) => ({
                   ...entry,
                   profile: capabilityInvalidatedProfileIds.has(entry.profileId) ||
-                    Boolean(entry.encryptedApiKey)
+                    Boolean(entry.encryptedApiKey) || keyInSession
                     ? {
                         ...entry.profile,
                         agentMode: 'auto',
@@ -1017,6 +1106,7 @@ export const useAiConfigStore = create<AiConfigState>()(
             storage?.removeItem(STORAGE_KEYS.GEMINI_API_KEY)
             storage?.removeItem(STORAGE_KEYS.PERPLEXITY_API_KEY)
             storage?.removeItem(STORAGE_KEYS.CLAUDE_API_KEY)
+            storage?.removeItem(STORAGE_KEYS.OPENAI_COMPATIBLE_SESSION_KEYS)
 
             // Before v1, the endpoint profile and its key lived in separate
             // records. Clearing only that key would leave a trusted
@@ -1067,8 +1157,7 @@ export const useAiConfigStore = create<AiConfigState>()(
         set({ credentialsHydrating: true })
 
         try {
-          // Cloud-provider keys retain the explicit shared-workstation choice.
-          // The durable custom endpoint is intentionally independent.
+          // Every key follows the explicit shared-workstation choice.
           const savedStorageType = window.localStorage.getItem(
             STORAGE_KEYS.STORAGE_TYPE,
           ) as StorageType | null
@@ -1110,7 +1199,7 @@ export const useAiConfigStore = create<AiConfigState>()(
             ? null
             : loadLegacyOpenAiCompatibleProfile('localStorage') ??
               loadLegacyOpenAiCompatibleProfile('sessionStorage')
-          const sourceProfiles: StoredOpenAiCompatibleProfileV2[] = storedConnections?.profiles ?? (
+          const sourceProfiles = withSessionEndpointKeys(storedConnections?.profiles ?? (
             storedConnection
               ? [{
                   profileId: LEGACY_OPENAI_COMPATIBLE_PROFILE_ID,
@@ -1124,7 +1213,7 @@ export const useAiConfigStore = create<AiConfigState>()(
                     encryptedApiKey: legacyProfile.credentialRaw,
                   }]
                 : []
-          )
+          ))
 
           const [cloudCredentials, customCredentials] = await Promise.all([
             Promise.all([
@@ -1173,9 +1262,13 @@ export const useAiConfigStore = create<AiConfigState>()(
                 ? resetOpenAiCompatibleAgentTrust(source.profile)
                 : source.profile
 
+              // The tab that held this key was closed. Ask for the key and a new
+              // capability check here, but leave the shared record alone: another
+              // tab may still hold the key.
+              const keySessionEnded = source.keyInSession && !source.encryptedApiKey
               restoredProfiles.push({
                 profileId: source.profileId,
-                ...restoredProfile,
+                ...(keySessionEnded ? resetOpenAiCompatibleAgentTrust(restoredProfile) : restoredProfile),
                 apiKey: restoredKey,
               })
               migratedStoredProfiles.push({
@@ -1210,10 +1303,9 @@ export const useAiConfigStore = create<AiConfigState>()(
                 try {
                   // Always publish the bounded, normalized v2 envelope. The
                   // write happens before any source deletion (destination-first).
-                  deviceStorage.setItem(
-                    STORAGE_KEYS.OPENAI_COMPATIBLE_CONNECTIONS,
-                    serializeOpenAiCompatibleConnections(migratedStoredProfiles),
-                  )
+                  // This also moves a key saved on the device by an earlier
+                  // version into the tab session unless the user chose to remember.
+                  writeOpenAiCompatibleConnections(migratedStoredProfiles, storageType)
                   clearLegacyOpenAiCompatibleStorage()
                   hydratedOpenAiCompatibleProfiles = restoredProfiles
                 } catch (error) {
@@ -1240,10 +1332,7 @@ export const useAiConfigStore = create<AiConfigState>()(
                     }))
                     let safeStatePersisted = false
                     try {
-                      deviceStorage.setItem(
-                        STORAGE_KEYS.OPENAI_COMPATIBLE_CONNECTIONS,
-                        serializeOpenAiCompatibleConnections(safeStoredProfiles),
-                      )
+                      writeOpenAiCompatibleConnections(safeStoredProfiles, storageType)
                       clearLegacyOpenAiCompatibleStorage()
                       safeStatePersisted = true
                     } catch (safeWriteError) {
@@ -1307,6 +1396,7 @@ export const useAiConfigStore = create<AiConfigState>()(
                     storage.getItem(STORAGE_KEYS.OPENAI_COMPATIBLE_API_KEY) === keyRaw
                   ) storage.removeItem(STORAGE_KEYS.OPENAI_COMPATIBLE_API_KEY)
                 }
+                window.sessionStorage.removeItem(STORAGE_KEYS.OPENAI_COMPATIBLE_SESSION_KEYS)
                 hydratedOpenAiCompatibleProfiles = []
               }
             }

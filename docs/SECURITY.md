@@ -52,7 +52,9 @@
 - 一般雲端 provider key 預設使用 `sessionStorage`，關閉視窗後消失；只有明確開啟「記住此裝置」才改為 localStorage。
 - key 做 trim 與 header-safe 驗證，避免錯誤內容進入 Authorization header。
 - 一般 provider user key 只在 direct-provider path 使用；owner-funded proxy interceptor 會先移除 provider credential header。
-- 自訂 OpenAI-compatible connections 使用獨立的 localStorage v2 envelope；最多 10 個 profile，每把 key 分別以 browser-side encryption 加密，endpoint／model metadata 與密文原子保存。direct 模式只送往該 profile 的 endpoint；明確選擇 Firebase Gateway 時則以獨立 header 暫時經過 Firebase 後轉送。
+- 自訂 OpenAI-compatible connections 最多 10 個；endpoint／model metadata 存於 localStorage，加密後的 key 與其他 provider 一樣預設只存 `sessionStorage`，開啟「記住此裝置」才存 localStorage。session key 綁定 endpoint 與 transport，網址改變後不會沿用。
+- 登出時先清除本機 key、裝置金鑰、SMART session 與病歷暫存，再請伺服器結束 session；伺服器未確認時會提示重試。
+- 自訂連線的 direct 模式只送往該 profile 的 endpoint；明確選擇 Firebase Gateway 時則以獨立 header 暫時經過 Firebase 後轉送。
 
 ### 自訂 OpenAI-compatible endpoint
 
