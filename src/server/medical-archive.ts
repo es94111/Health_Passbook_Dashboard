@@ -1,6 +1,5 @@
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
-import { getAppUser, isMedicalArchiveOwner, isSameOriginWrite } from '@/src/server/auth'
-import { resolveSecret } from '@/src/server/ai-self-secrets'
+import { getAppUser, isAppOwner, isSameOriginWrite } from '@/src/server/auth'
+import { isDataKeyConfigured, loadDataKey, seal, unseal } from '@/src/server/encryption'
 import { getDatabasePool, withDatabaseTransaction } from '@/src/server/database'
 import { MEDICAL_ARCHIVE_MAX_FILE_BYTES, type MedicalArchiveRecord } from '@/src/shared/types/medical-archive'
 import { convertSdkJsonToFhir, parseJsonBytes } from '@/vendor/nhi-fhir-bridge-sdk-json/browser.js'
@@ -8,10 +7,6 @@ import { convertSdkJsonToFhir, parseJsonBytes } from '@/vendor/nhi-fhir-bridge-s
 const MAX_RECORDS = 100
 const MAX_TOTAL_BYTES = 256 * 1024 * 1024
 const ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
-const ALGORITHM = 'aes-256-gcm'
-const FORMAT_VERSION = 1
-const IV_LENGTH = 12
-const TAG_LENGTH = 16
 const HEADERS = {
   'Cache-Control': 'private, no-store, max-age=0',
   'Cross-Origin-Resource-Policy': 'same-origin',
@@ -30,38 +25,15 @@ class ArchiveError extends Error {
 }
 
 async function loadKey(): Promise<Buffer> {
-  const openBaoPath = process.env.OPENBAO_MEDICAL_ARCHIVE_KEY_PATH?.trim()
-  const hex = openBaoPath
-    ? await resolveSecret(openBaoPath, 'MEDICAL_ARCHIVE_KEY')
-    : process.env.MEDICAL_ARCHIVE_KEY?.trim()
-  if (!hex || !/^[0-9a-f]{64}$/i.test(hex)) throw new ArchiveError(503, 'archive_unavailable')
-  return Buffer.from(hex, 'hex')
+  try { return await loadDataKey() } catch { throw new ArchiveError(503, 'archive_unavailable') }
 }
 
-function associatedData(uid: string, id: string, field: 'filename' | 'file'): Buffer {
-  return Buffer.from(JSON.stringify(['medical-archive', FORMAT_VERSION, uid, id, field]))
-}
-
-function seal(key: Buffer, aad: Buffer, data: Buffer): Buffer {
-  const iv = randomBytes(IV_LENGTH)
-  const cipher = createCipheriv(ALGORITHM, key, iv, { authTagLength: TAG_LENGTH })
-  cipher.setAAD(aad)
-  const ciphertext = Buffer.concat([cipher.update(data), cipher.final()])
-  return Buffer.concat([Buffer.from([FORMAT_VERSION]), iv, cipher.getAuthTag(), ciphertext])
-}
-
-function unseal(key: Buffer, aad: Buffer, encrypted: Buffer): Buffer {
-  const tagStart = 1 + IV_LENGTH
-  const payloadStart = tagStart + TAG_LENGTH
-  if (encrypted.length <= payloadStart || encrypted[0] !== FORMAT_VERSION) throw new Error('Invalid archive record')
-  const decipher = createDecipheriv(ALGORITHM, key, encrypted.subarray(1, tagStart), { authTagLength: TAG_LENGTH })
-  decipher.setAAD(aad)
-  decipher.setAuthTag(encrypted.subarray(tagStart, payloadStart))
-  return Buffer.concat([decipher.update(encrypted.subarray(payloadStart)), decipher.final()])
+function recordContext(uid: string, id: string, field: 'filename' | 'file'): string[] {
+  return ['medical-archive', uid, id, field]
 }
 
 async function authorize(request: Request): Promise<string> {
-  if (!process.env.MEDICAL_ARCHIVE_OWNER_EMAIL?.trim()) throw new ArchiveError(404, 'archive_unavailable')
+  if (!isDataKeyConfigured()) throw new ArchiveError(404, 'archive_unavailable')
   const baseUrl = process.env.APP_BASE_URL?.trim() || request.url
   if (process.env.NODE_ENV === 'production' && new URL(baseUrl).protocol !== 'https:') {
     throw new ArchiveError(503, 'archive_unavailable')
@@ -72,7 +44,7 @@ async function authorize(request: Request): Promise<string> {
   }
   const user = await getAppUser(request)
   if (!user) throw new ArchiveError(401, 'archive_sign_in')
-  if (!isMedicalArchiveOwner(user)) throw new ArchiveError(403, 'archive_forbidden')
+  if (!isAppOwner(user)) throw new ArchiveError(403, 'archive_forbidden')
   return user.uid
 }
 
@@ -130,7 +102,7 @@ function validateBundle(bytes: Buffer): void {
 function recordMetadata(row: RecordRow, uid: string, key: Buffer): MedicalArchiveRecord {
   return {
     id: row.id,
-    name: unseal(key, associatedData(uid, row.id, 'filename'), row.encrypted_name).toString('utf8'),
+    name: unseal(key, recordContext(uid, row.id, 'filename'), row.encrypted_name).toString('utf8'),
     uploadedAt: row.uploaded_at.toISOString(),
     sizeBytes: row.size_bytes,
   }
@@ -148,8 +120,8 @@ async function saveRecord(request: Request, uid: string, id: string, key: Buffer
   const name = fileName(request)
   const file = await readUpload(request)
   validateBundle(file)
-  const encryptedName = seal(key, associatedData(uid, id, 'filename'), Buffer.from(name))
-  const encryptedFile = seal(key, associatedData(uid, id, 'file'), file)
+  const encryptedName = seal(key, recordContext(uid, id, 'filename'), Buffer.from(name))
+  const encryptedFile = seal(key, recordContext(uid, id, 'file'), file)
   const record = await withDatabaseTransaction(async client => {
     // Serialize uploads for this account so concurrent tabs share one quota.
     await client.query('SELECT uid FROM app_users WHERE uid = $1 FOR UPDATE', [uid])
@@ -180,7 +152,7 @@ async function openRecord(uid: string, id: string, key: Buffer): Promise<Respons
     'SELECT encrypted_file FROM medical_archive_records WHERE owner_uid = $1 AND id = $2', [uid, id],
   )
   if (!rows[0]) throw new ArchiveError(404, 'archive_not_found')
-  const file = unseal(key, associatedData(uid, id, 'file'), rows[0].encrypted_file)
+  const file = unseal(key, recordContext(uid, id, 'file'), rows[0].encrypted_file)
   return new Response(new Uint8Array(file), {
     headers: { ...HEADERS, 'Content-Type': 'application/json', 'Content-Disposition': 'attachment; filename="medical-record.json"' },
   })

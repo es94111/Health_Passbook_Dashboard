@@ -24,7 +24,7 @@ export const CSP_CONTENT = [
   "default-src 'self'",
   "script-src 'self' 'unsafe-inline' https://www.google.com https://www.gstatic.com https://apis.google.com https://www.googletagmanager.com",
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob: https:",
+  "img-src 'self' data: blob:",
   "font-src 'self' data:",
   "connect-src 'self' https: wss: blob: http://localhost:* http://127.0.0.1:* http://[::1]:*",
   "media-src 'self' blob: data:",

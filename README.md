@@ -155,10 +155,10 @@ npm run dev
 
 應用登入使用 Google OIDC Authorization Code＋PKCE，並以 HttpOnly、SameSite cookie 維持 PostgreSQL session。登入 API 需要 Node.js standalone server 與 PostgreSQL；GitHub Pages 等靜態匯出無法提供本專案的登入／資料 API。`NEXT_PUBLIC_` 變數會進入瀏覽器程式，不能用來保存私密金鑰。Firebase 組態仍可供選用的 Functions／App Check／外部整合使用，但不提供本專案登入或 PostgreSQL 文件儲存。
 
-### 啟用個人歷史病歷
+### 設定擁有者、加密與個人歷史病歷
 
-1. 在有 Google 登入及 PostgreSQL 的自架服務設定 `MEDICAL_ARCHIVE_OWNER_EMAIL`，填入自己的 Google 帳號電子郵件。伺服器核對 Google 已驗證的信箱，並用 Google 帳號的固定識別碼限制每筆病歷的存取。正式環境使用 HTTPS。
-2. 用 `openssl rand -hex 32` 產生獨立的病歷金鑰。將它放進主機的秘密設定 `MEDICAL_ARCHIVE_KEY`，或在 OpenBao 的 `kv/apps/mediprisma/medical-archive` 加入 `key` 欄位，並設定 `OPENBAO_MEDICAL_ARCHIVE_KEY_PATH=kv/apps/mediprisma/medical-archive/key`。金鑰不能提交到 Git，也不要與資料庫備份放在同一處。使用 OpenBao 時，這個欄位需保留原值，請勿加入 AI 金鑰的自動輪換排程。
+1. 設定 `APP_OWNER_EMAIL`，填入自己的 Google 帳號電子郵件。只有這個帳號能登入，它也是應用管理員；沒有設定時會拒絕所有登入。伺服器核對 Google 已驗證的信箱，並用 Google 帳號的固定識別碼限制每筆病歷的存取。正式環境使用 HTTPS。
+2. 用 `openssl rand -hex 32` 產生獨立的資料金鑰，用來加密病歷庫和已儲存的 AI 對話。沒有設定金鑰時，病歷庫不會出現，對話也不會存到伺服器。先前以明文儲存的對話，會在設定金鑰後第一次讀取時改成密文；更早的資料庫備份仍含明文，請自行淘汰。將它放進主機的秘密設定 `MEDICAL_ARCHIVE_KEY`，或在 OpenBao 的 `kv/apps/mediprisma/medical-archive` 加入 `key` 欄位，並設定 `OPENBAO_MEDICAL_ARCHIVE_KEY_PATH=kv/apps/mediprisma/medical-archive/key`。金鑰不能提交到 Git，也不要與資料庫備份放在同一處。使用 OpenBao 時，這個欄位需保留原值，請勿加入 AI 金鑰的自動輪換排程。
 3. 重啟服務後，登入並選擇右上角的「帳號 → 歷史病歷」，上傳單一病人的 FHIR Bundle 或健康存摺 SDK JSON。單檔上限 32 MiB，每個帳號最多 100 份、合計 256 MiB。反向代理若有流量限制，須允許這個路由接收有效大小的請求。
 
 同一帳號可以跨裝置開啟已儲存的病歷。病歷庫保存原始 JSON，包含原檔中的識別資料。伺服器會為已授權的讀取解密，PostgreSQL 及其備份儲存的是檔案密文，病歷 API 回應禁止快取。如果主機與資料庫分開部署，請讓 PostgreSQL 連線使用可驗證的 TLS。使用 AI 功能時會沿用原本的資料傳送流程。

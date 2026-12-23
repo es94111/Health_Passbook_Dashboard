@@ -30,7 +30,7 @@ function uploadRequest(body = RECORD, origin = ORIGIN) {
 
 beforeEach(() => {
   jest.clearAllMocks()
-  process.env = { ...env, APP_BASE_URL: ORIGIN, MEDICAL_ARCHIVE_OWNER_EMAIL: user.email!, MEDICAL_ARCHIVE_KEY: '01'.repeat(32) }
+  process.env = { ...env, APP_BASE_URL: ORIGIN, APP_OWNER_EMAIL: user.email!, MEDICAL_ARCHIVE_KEY: '01'.repeat(32) }
   delete process.env.OPENBAO_MEDICAL_ARCHIVE_KEY_PATH
   jest.mocked(getAppUser).mockResolvedValue(user)
   jest.mocked(getDatabasePool).mockResolvedValue({ query } as never)
@@ -55,8 +55,10 @@ it('requires a configured key and rejects invalid or oversized uploads', async (
   const tooLarge = uploadRequest()
   tooLarge.headers.set('content-length', String(33 * 1024 * 1024))
   expect((await upload(tooLarge, context)).status).toBe(413)
-  delete process.env.MEDICAL_ARCHIVE_KEY
+  process.env.MEDICAL_ARCHIVE_KEY = 'not-a-key'
   expect((await upload(uploadRequest(), context)).status).toBe(503)
+  delete process.env.MEDICAL_ARCHIVE_KEY
+  expect((await upload(uploadRequest(), context)).status).toBe(404)
   expect(query).not.toHaveBeenCalled()
 })
 
