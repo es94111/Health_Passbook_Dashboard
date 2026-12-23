@@ -12,7 +12,6 @@ import {
   LAB_CATEGORIES,
 } from '@/src/shared/utils/lab-categories'
 import { buildLabPivots, getLabPivotTestIdentity } from '@/src/shared/utils/lab-pivot.utils'
-import { collectLabDataReportCandidates } from '@/features/lab-data-report/utils/build-lab-data-report'
 import { zhTW } from '@/src/shared/i18n/locales/zh-TW'
 import { en } from '@/src/shared/i18n/locales/en'
 
@@ -108,12 +107,10 @@ describe('免疫 category definition', () => {
     }
   })
 
-  it('has zh-TW and en labels for the category, its subgroups and the excluded reason', () => {
+  it('has zh-TW and en labels for the category and its subgroups', () => {
     for (const locale of [zhTW, en] as any[]) {
       expect(locale.reports.cumulativeCategories.immuno).toBeTruthy()
       for (const sg of immuno.subgroups!) expect(locale.reports.cumulativeSubgroups[sg.id]).toBeTruthy()
-      expect(locale.labDataReport.decidedBy.excluded).toBeTruthy()
-      expect(locale.labDataReportAdmin.excludedByDesign).toBeTruthy()
     }
   })
 
@@ -285,8 +282,6 @@ describe('specific-allergen IgE is kept out of the cumulative report', () => {
     const pivots = buildLabPivots(rows)
     const names = Object.values(pivots).flatMap((pivot) => pivot.rows.filter((row) => row.values.size > 0).map((row) => row.displayName))
     expect(names).toEqual(['IgG'])
-    const report = collectLabDataReportCandidates(rows, 'standardized')
-    expect(report.candidates.map((candidate) => candidate.categoryId)).toEqual(['immuno'])
   })
 
   it('a 混合黴菌 allergen is still never a fungal culture; real cultures are', () => {

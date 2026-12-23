@@ -24,7 +24,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useAuth } from '@/src/application/providers/auth.provider'
 import { isMedcloudLaunchRoute } from '@/src/application/launch/medcloud-launch-route'
-import { isVghtpeUnattendedLaunch } from '@/src/application/launch/medcloud-launch-context'
 import {
   resolveBetaFeaturesKey,
   useBetaFeaturesStore,
@@ -57,11 +56,8 @@ export function useBetaFeatures(): BetaFeaturesPreference {
   useEffect(() => {
     // Resolving client-only state after hydration is exactly what this effect
     // is for; it cannot run during render without diverging from the server.
-    // The hospital's own unattended launch (medcloud2=auto&site=vghtpe) is
-    // the one Medcloud route where the Beta switch is offered and honoured;
-    // it still turns nothing on by itself.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setRoute({ resolved: true, allowsBeta: !isMedcloudLaunchRoute() || isVghtpeUnattendedLaunch() })
+    setRoute({ resolved: true, allowsBeta: !isMedcloudLaunchRoute() })
   }, [])
 
   const setEnabled = useCallback((enabled: boolean) => {

@@ -70,7 +70,6 @@ export const CumulativeStackedView = memo(function CumulativeStackedView({
   onMove,
   onResetOrder,
   canResetOrder,
-  onActiveCategoryChange,
   onCategoryChange,
 }: {
   /** Already in the clinician's chosen order. */
@@ -86,7 +85,6 @@ export const CumulativeStackedView = memo(function CumulativeStackedView({
   onMove: (id: string, direction: -1 | 1) => void
   onResetOrder: () => void
   canResetOrder: boolean
-  onActiveCategoryChange?: (id: string) => void
   /** The clinician's explicit pick (a jump chip). Same channel the tab strip
    *  uses, so ReportsCard can mark the user trigger and remember the choice. */
   onCategoryChange?: (id: string) => void
@@ -168,13 +166,6 @@ export const CumulativeStackedView = memo(function CumulativeStackedView({
     nodes.forEach((node) => observer.observe(node))
     return () => observer.disconnect()
   }, [entries])
-
-  // Telemetry (useTrackView in ReportsCard) consumes the same "category on
-  // screen" channel in both layouts. Effect, not render, so the parent's
-  // setState commits outside this component's render pass.
-  useEffect(() => {
-    if (activeId) onActiveCategoryChange?.(activeId)
-  }, [activeId, onActiveCategoryChange])
 
   // An analyte pick / AI citation must land on the right SECTION first; the
   // pivot table then centres the column horizontally on its own.

@@ -70,8 +70,6 @@ interface AiConfigState {
   deleteOpenAiCompatibleConfig: (profileId: string) => void
   setOpenAiCompatibleConfig: (config: OpenAiCompatibleConfig) => Promise<void>
   setOpenAiCompatibleEnabled: (enabled: boolean) => Promise<void>
-  setRuntimeOpenAiCompatibleProfile: (profile: OpenAiCompatibleProfile) => void
-  clearRuntimeOpenAiCompatibleProfile: (profileId: string) => void
   clearOpenAiCompatibleConfig: () => void
   setStorageType: (type: StorageType) => Promise<void>
   clearAllKeys: () => void
@@ -527,21 +525,6 @@ const connectionIdentityChanged = (
   sanitizeApiKey(previous.apiKey) !== next.apiKey
 )
 
-/** Runtime launch messages may be delivered more than once while the hospital
- * extension waits for its acknowledgement. Re-installing an identical profile
- * would still publish a new array/object through Zustand; active custom-model
- * requests treat that identity change as a credential replacement and abort.
- * All profile fields are scalar, so a shallow comparison is sufficient. */
-const openAiCompatibleProfilesEqual = (
-  left: OpenAiCompatibleProfile,
-  right: OpenAiCompatibleProfile,
-): boolean => {
-  const leftKeys = Object.keys(left) as Array<keyof OpenAiCompatibleProfile>
-  const rightKeys = Object.keys(right) as Array<keyof OpenAiCompatibleProfile>
-  return leftKeys.length === rightKeys.length &&
-    leftKeys.every((key) => Object.is(left[key], right[key]))
-}
-
 const toOpenAiCompatibleProfile = (
   profileId: string,
   config: OpenAiCompatibleConfig,
@@ -800,40 +783,6 @@ export const useAiConfigStore = create<AiConfigState>()(
         ) ?? current[0]
         if (!target) return
         await get().setOpenAiCompatibleProfileEnabled(target.profileId, enabled)
-      },
-
-      setRuntimeOpenAiCompatibleProfile: (profile) => {
-        const normalized = {
-          ...toOpenAiCompatibleProfile(profile.profileId, profile),
-          runtimeOnly: true,
-          ...(profile.trustedAgentRuntime === true
-            ? { trustedAgentRuntime: true }
-            : {}),
-        }
-        const current = get().openAiCompatibleProfiles
-        if (
-          current[0]?.profileId === normalized.profileId &&
-          openAiCompatibleProfilesEqual(current[0], normalized)
-        ) return
-        const next = [
-          normalized,
-          ...current.filter((candidate) => candidate.profileId !== normalized.profileId),
-        ]
-        set({
-          openAiCompatibleProfiles: next,
-          openAiCompatible: compatibilityOpenAiCompatibleConfig(next),
-        })
-      },
-
-      clearRuntimeOpenAiCompatibleProfile: (profileId) => {
-        const current = get().openAiCompatibleProfiles
-        const target = current.find((profile) => profile.profileId === profileId)
-        if (target?.runtimeOnly !== true) return
-        const next = current.filter((profile) => profile.profileId !== profileId)
-        set({
-          openAiCompatibleProfiles: next,
-          openAiCompatible: compatibilityOpenAiCompatibleConfig(next),
-        })
       },
 
       clearOpenAiCompatibleConfig: () => {

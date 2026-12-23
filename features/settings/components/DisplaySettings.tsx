@@ -1,4 +1,4 @@
-// Display + Connection + Feedback + About settings.
+// Display + Connection + Feature requests + About settings.
 //
 // Matches the visual rhythm of the other Settings tabs (AI Preferences,
 // Chat Templates, Custom Summary Modules):
@@ -11,7 +11,7 @@
 'use client'
 
 import { useState } from 'react'
-import { Moon, Sun, ExternalLink, Bug, Lightbulb } from 'lucide-react'
+import { Moon, Sun, ExternalLink, Lightbulb } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
@@ -20,7 +20,6 @@ import { useFontSize, type FontSize } from '@/src/application/providers/font-siz
 import { useLanguage } from '@/src/application/providers/language.provider'
 import { useAppVersion } from '@/src/shared/hooks/use-app-version.hook'
 import { useFhirContext, isLocalBundleFhirUrl } from '@/src/application/hooks/chat/use-fhir-context.hook'
-import { FeedbackDialog } from '@/features/feedback/components/FeedbackDialog'
 import { FeatureRequestPoolDialog } from '@/features/feature-request-pool'
 import { useBetaFeatures } from '@/src/application/hooks/use-beta-features.hook'
 import { ClinicianNameSetting } from './ClinicianNameSetting'
@@ -47,7 +46,6 @@ export function DisplaySettings() {
   } = useBetaFeatures()
   const version = useAppVersion()
   const { patientId, patientName, fhirServerUrl } = useFhirContext()
-  const [feedbackOpen, setFeedbackOpen] = useState(false)
   const [featureRequestsOpen, setFeatureRequestsOpen] = useState(false)
   const hasConnectionInfo = !!(fhirServerUrl || patientId)
   const isLocalBundle = isLocalBundleFhirUrl(fhirServerUrl)
@@ -174,13 +172,9 @@ export function DisplaySettings() {
 
       <div className="space-y-3">
         <Label className="text-xs uppercase text-muted-foreground">
-          {t.feedback?.title ?? '問題回報'}
+          {t.featureRequests.openPool}
         </Label>
         <div className="flex flex-wrap gap-2">
-          <Button variant="outline" size="sm" onClick={() => setFeedbackOpen(true)} className="gap-2">
-            <Bug className="h-4 w-4" />
-            {(t.settings as any).openFeedback ?? '開啟回報表單'}
-          </Button>
           <Button variant="outline" size="sm" onClick={() => setFeatureRequestsOpen(true)} className="gap-2">
             <Lightbulb className="h-4 w-4" />
             {t.featureRequests.openPool}
@@ -229,7 +223,6 @@ export function DisplaySettings() {
         </div>
       </div>
 
-      <FeedbackDialog open={feedbackOpen} onOpenChange={setFeedbackOpen} />
       <FeatureRequestPoolDialog open={featureRequestsOpen} onOpenChange={setFeatureRequestsOpen} />
     </div>
   )

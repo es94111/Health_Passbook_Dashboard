@@ -21,7 +21,6 @@
  */
 
 import { streamText, stepCountIs, type LanguageModel, type StopCondition, type ToolSet } from "ai"
-import { intranetMaxRetries } from '../interceptors/intranet-fetch'
 import { processAgentStreamUseCase } from "@/src/core/use-cases/agent/process-agent-stream.use-case"
 import { getToolDisplayName } from "@/src/shared/constants/agent-tool-names.constants"
 import { withIdleTimeout } from "@/src/infrastructure/ai/streaming/stream-idle-timeout"
@@ -314,7 +313,6 @@ _${note}_` : text
     const repeatStop = repeatedToolCallIs(3)
     const result = await streamText({
       model,
-      maxRetries: intranetMaxRetries(model),
       ...toAiSdkPrompt(messages),
       tools,
       stopWhen: [
@@ -451,7 +449,6 @@ _${note}_` : text
         const repeatStop = repeatedToolCallIs(3)
         const followUpResult = await streamText({
           model,
-          maxRetries: intranetMaxRetries(model),
           ...toAiSdkPrompt(followUpMessages),
           tools: canContinueTools ? tools : undefined,
           stopWhen: [stepCountIs(Math.max(1, remainingSteps)), (context) => {
@@ -540,7 +537,6 @@ _${note}_` : text
 
       const finalResult = await streamText({
         model,
-        maxRetries: intranetMaxRetries(model),
         ...toAiSdkPrompt(finalMessages),
         ...reasoningOptions,
         abortSignal: abortController.signal,

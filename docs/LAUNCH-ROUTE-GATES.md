@@ -1,5 +1,25 @@
 # Launch-route gates — what the app hides or suppresses, and why
 
+2026-12-23 owner decision (in chat: 「移除 Resend 或回報服務、Google Analytics、
+北榮相關服務」). Removed on every route, superseding every entry below that
+describes them:
+
+| Surface | Where it was shown |
+|---|---|
+| 問題回報 form (設定 › 顯示與關於), 摘要問題回報 (醫療摘要 › 設定) | every route; `site=vghtpe` |
+| 回報檢驗資料問題 (累積報告) and the `/lab-reports` page | every route |
+| CDSS 「儲存」／「紀錄」 and carry-forward, with their sign-in callback `/fhir-auth/callback` | `site=vghtpe` |
+| 北榮 HF SaMD calculator card, input check and prediction | `site=vghtpe` or the hospital network |
+| GPT-6 Luna（院內） and tvghbrain models | `site=vghtpe` |
+| 居家量測 button and 居家血壓 722 line (vital signs) | pilot accounts |
+| 交互作用 (用藥 list) | builds with `NEXT_PUBLIC_DDI_SERVICE_ORIGIN` |
+
+`site=vghtpe` and `ws=` are no longer launch controls: a URL carrying them opens
+the app as an ordinary visit, and `?medcloud2=auto` alone is the unattended
+launch. Hospital records already inside an imported file, and the reasons a
+capture is incomplete, are still shown. The ordinary calculators and the CDSS
+pages themselves are unchanged.
+
 2026-11-11 owner decision (later the same day, supersedes the `/app-hmc`
 exclusion below): the GPT-6 Luna（院內） option is also offered on `/app-hmc`
 under the same conditions, and the hospital automatic launch

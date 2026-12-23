@@ -1,7 +1,7 @@
 // Authentication provider backed by the self-hosted session API
 'use client'
 
-import { createContext, useContext, useRef, useState, useEffect, type ReactNode } from 'react'
+import { createContext, useContext, useState, useEffect, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { db, doc, getDoc, setDoc, onSnapshot, type DocumentSnapshot, type QuerySnapshot } from '@/src/infrastructure/firebase/firestore-client'
 import { useConnectivityStore } from '@/src/application/stores/connectivity.store'
@@ -15,13 +15,6 @@ import { notifyBundleChanged } from '@/src/shared/utils/reset-on-bundle-change'
 import { serializeLocalBundleMutation } from '@/src/infrastructure/fhir/services/local-bundle-mutation-queue'
 import { waitForGuestTemplateStorageWrites } from "@/src/shared/utils/template-device-storage"
 
-import { setUserProps, trackEvent } from '@/src/application/telemetry/usage-analytics'
-import {
-  detectLaunchSource,
-  detectSite,
-  detectWorkstation,
-} from '@/src/application/telemetry/launch-context'
-import { useAppVersion } from '@/src/shared/hooks/use-app-version.hook'
 import { syncBetaFeaturesForAccount } from '@/src/application/services/beta-features-sync'
 import { syncOutpatientPrefsForAccount } from '@/src/application/services/outpatient-prefs-sync'
 export interface User {
@@ -57,9 +50,6 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined)
 // Helper: Get today's date string (YYYY-MM-DD)
 const getTodayString = () => new Date().toISOString().split('T')[0]
 
-// Usage analytics: one `app_launch` per page load after an account is available.
-let launchReported = false
-
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient()
   const [user, setUser] = useState<User | null>(null)
@@ -73,9 +63,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [whisperUsage, setWhisperUsage] = useState(0)
 
   const dailyLimit = QUOTA_CONFIG.DAILY_LIMIT
-  // Usage analytics are keyed by the account id locally; the id is never sent.
-  const reportedUidRef = useRef<string | null>(null)
-  const appVersion = useAppVersion()
   const perplexityLimit = QUOTA_CONFIG.PERPLEXITY_DAILY_LIMIT
   const whisperLimit = QUOTA_CONFIG.WHISPER_DAILY_LIMIT
 
@@ -91,18 +78,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setUser(nextUser)
         setMedicalArchiveAvailable(Boolean(nextUser && payload.medicalArchiveAvailable))
         setActiveUid(nextUser?.uid ?? null)
-        if (nextUser && reportedUidRef.current !== nextUser.uid) {
-          reportedUidRef.current = nextUser.uid
-          void detectLaunchSource().then((launchSource) => {
-            const site = detectSite()
-            const workstation = detectWorkstation()
-            if (!launchReported) {
-              launchReported = true
-              trackEvent('app_launch', { launch_source: launchSource, site, workstation })
-            }
-            setUserProps({ auth_kind: 'google', launch_source: launchSource, site, workstation })
-          })
-        }
         if (nextUser) {
           try {
             const userRef = doc(db, 'users', nextUser.uid)
@@ -149,13 +124,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!signedInUid) return
     return syncOutpatientPrefsForAccount(signedInUid)
   }, [signedInUid])
-
-  // Reported separately from the sign-in properties: the version is fetched
-  // from /version.json at runtime (same source as the version chip) and can
-  // resolve before or after the auth listener fires.
-  useEffect(() => {
-    if (appVersion) setUserProps({ app_version: appVersion })
-  }, [appVersion])
 
   // Usage listener uses the app's document API and only runs for signed-in accounts.
   useEffect(() => {
@@ -209,7 +177,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setDailyUsage(0)
       setPerplexityUsage(0)
       setWhisperUsage(0)
-      reportedUidRef.current = null
 
       useAiConfigStore.getState().clearAllKeys()
       clearSmartSession()

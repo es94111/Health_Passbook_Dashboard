@@ -217,7 +217,6 @@ export function useInsightGeneration({
                 : {}),
               operationKey: operationKey(panel.id),
               diagnosticFeature: 'clinical-insights',
-              collectorContext: { template: { id: panel.id, title: panel.title } },
             })
             if (!owns(panel.id)) continue
             const generatedAt = Date.now()

@@ -10,7 +10,6 @@ import { useResourceNavigationStore } from '@/src/application/stores/resource-na
 import { buildIpsBundle } from '@/features/ips-export/utils/ips-builder'
 
 jest.mock('@/src/infrastructure/fhir/client/fhir-client.service')
-jest.mock('@/src/application/telemetry/usage-analytics', () => ({ trackEvent: jest.fn() }))
 
 const observation = (version: string, value: number, date: string) => ({ resourceType: 'Observation', id: 'same-fhir-id', meta: { versionId: version }, status: 'final', code: { text: 'Synthetic lab' }, category: [{ coding: [{ code: 'laboratory' }] }], valueQuantity: { value, unit: 'mg/dL' }, effectiveDateTime: date })
 const obsEntries = [

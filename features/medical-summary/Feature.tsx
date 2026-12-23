@@ -63,7 +63,7 @@ import { staleEvidenceDate } from "@/src/core/utils/stale-evidence.utils"
 import { keyMentionLanguage, resolveKeyMentions } from "@/src/core/utils/key-mentions.utils"
 import { currentAnticholinergicMedicines, reviewAnticholinergicAlert } from "@/src/core/utils/anticholinergic-burden.utils"
 import { headlineProblemListState, reviewHeadline } from "@/src/core/utils/headline-review.utils"
-import { nowMs } from "@/src/application/telemetry/ai-outcome"
+import { nowMs } from "@/src/application/utils/ai-outcome"
 import { detectClinicalDataSource } from "@/src/core/utils/clinical-data-source.utils"
 import { useClinicalData } from "@/src/application/hooks/clinical-data/use-clinical-data-query.hook"
 import { isAiScopeReport } from "@/src/core/utils/report-narrative.utils"
@@ -79,7 +79,6 @@ import {
   getSummaryGenerationActivityState,
   SummaryGenerationButton,
 } from "./components/SummaryGenerationButton"
-import { SummaryProblemReport } from "./components/SummaryProblemReport"
 import { AiDiagnosticsButton } from "./components/AiDiagnosticsButton"
 import { SourceLink } from "./components/SourceLink"
 import { CustomInsightModulesSection } from "./components/CustomInsightModulesSection"
@@ -110,13 +109,12 @@ import { useMedcloudAutoSummary } from "@/src/application/hooks/medical-summary/
 
 type SummaryView = "standard" | "custom"
 
-import { markUserTrigger, useTrackView } from "@/src/application/telemetry/usage-analytics"
 
 export default function MedicalSummaryFeature() {
   const { t, locale } = useLanguage()
   const { audience } = useAudience()
   const { loading: authLoading } = useAuth()
-  const { activeTab: rightPanelTab, setActiveTab } = useRightPanel()
+  const { setActiveTab } = useRightPanel()
   const base = t.medicalSummary
   const isPatient = audience === "patient"
   // Patient keys override the clinician base set (same pattern as safety).
@@ -145,11 +143,6 @@ export default function MedicalSummaryFeature() {
     ? (isCustomSummaryTourStep(tourStep) ? "custom" : "standard")
     : selectedView
   const tourEditorOpen = tourActive && isCustomSummaryEditorTourStep(tourStep)
-  // Usage analytics: 標準 vs 自訂 reading mode, default included. Tour-driven
-  // views report as `auto` because only the tab handler marks a user trigger.
-  // Gated on the right panel actually showing this feature — visited right-panel
-  // tabs stay mounted for the rest of the session.
-  useTrackView('summary', activeView, rightPanelTab === 'medical-summary')
   const [customUnread, setCustomUnread] = useState(false)
   const [customManagerOpen, setCustomManagerOpen] = useState(false)
   const [dataScopeOpen, setDataScopeOpen] = useState(false)
@@ -386,7 +379,7 @@ export default function MedicalSummaryFeature() {
       const store = useResourceNavigationStore.getState()
       // Every citation in this feature (summary sections AND the safety scan)
       // routes through here; a caller that already knows better wins.
-      store.navigate({ ...target, origin: target.origin ?? 'summary' })
+      store.navigate(target)
       const mySeq = useResourceNavigationStore.getState().seq
       setTimeout(() => {
         const s = useResourceNavigationStore.getState()
@@ -643,7 +636,6 @@ export default function MedicalSummaryFeature() {
       <Tabs
         value={activeView}
         onValueChange={(value) => {
-          markUserTrigger('summary')
           const next = value as SummaryView
           setActiveView(next)
           if (next === "custom") {
@@ -784,12 +776,6 @@ export default function MedicalSummaryFeature() {
               <CircleHelp className="h-4 w-4" aria-hidden="true" />
             </Button>
           )}
-          <SummaryProblemReport
-            key={summaryGenerationSlotKey}
-            records={visibleAiDiagnostics}
-            busy={isBusy}
-            onOpen={() => setSummarySettingsOpen(false)}
-            renderTrigger={(reportTrigger) => (
           <Popover open={!tourActive && summarySettingsOpen} onOpenChange={setSummarySettingsOpen}>
             <PopoverTrigger asChild>
               <Button
@@ -870,7 +856,6 @@ export default function MedicalSummaryFeature() {
                   </Button>
                 </>
               ) : null}
-              {reportTrigger ? <div className="border-t pt-1">{reportTrigger}</div> : null}
               <div className="flex justify-end border-t pt-1">
                 <AiDiagnosticsButton
                   hasRecords={visibleAiDiagnostics.length > 0}
@@ -884,8 +869,6 @@ export default function MedicalSummaryFeature() {
               </div>
             </PopoverContent>
           </Popover>
-            )}
-          />
         </div>
       </div>
 

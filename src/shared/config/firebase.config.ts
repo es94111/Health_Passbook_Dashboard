@@ -32,7 +32,6 @@ const firebaseConfig = {
   storageBucket: runtimeOrBuild(runtimeFirebase?.storageBucket, process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET),
   messagingSenderId: runtimeOrBuild(runtimeFirebase?.messagingSenderId, process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID),
   appId: runtimeOrBuild(runtimeFirebase?.appId, process.env.NEXT_PUBLIC_FIREBASE_APP_ID),
-  measurementId: runtimeOrBuild(runtimeFirebase?.measurementId, process.env.NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID),
 }
 
 // Initialize Firebase (only once)

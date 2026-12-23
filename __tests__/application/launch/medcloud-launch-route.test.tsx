@@ -1,12 +1,6 @@
 import { render, screen } from '@testing-library/react'
 import { isMedcloudLaunchRoute } from '@/src/application/launch/medcloud-launch-route'
-import {
-  MEDCLOUD_AUTO_LAUNCH_URL,
-  VGTPE_HMC_MEDCLOUD_LAUNCH_URL,
-  VGTPE_HMC_SITE_LAUNCH_URL,
-  VGTPE_MEDCLOUD_LAUNCH_URL,
-  VGTPE_SITE_LAUNCH_URL,
-} from '@/src/application/launch/medcloud-launch-context'
+import { MEDCLOUD_AUTO_LAUNCH_URL } from '@/src/application/launch/medcloud-launch-context'
 import { AudienceProvider, useAudience } from '@/src/application/providers/audience.provider'
 import { LanguageProvider } from '@/src/application/providers/language.provider'
 
@@ -23,9 +17,6 @@ jest.mock('@/src/application/launch/medcloud-launch-route', () => ({
   ),
 }))
 
-// AudienceProvider hosts the usage-analytics preference properties, one of
-// which is the UI locale — so it must be rendered inside LanguageProvider, the
-// same way app-providers.tsx nests them.
 function renderAudience() {
   return render(
     <LanguageProvider>
@@ -42,14 +33,10 @@ function AudienceProbe() {
 describe('isMedcloudLaunchRoute', () => {
   it('follows only the independent medcloud2=auto control', () => {
     expect(isMedcloudLaunchRoute(MEDCLOUD_AUTO_LAUNCH_URL)).toBe(true)
-    expect(isMedcloudLaunchRoute(VGTPE_MEDCLOUD_LAUNCH_URL)).toBe(true)
-    expect(isMedcloudLaunchRoute(VGTPE_HMC_MEDCLOUD_LAUNCH_URL)).toBe(true)
-    expect(isMedcloudLaunchRoute(VGTPE_HMC_SITE_LAUNCH_URL)).toBe(false)
-    expect(isMedcloudLaunchRoute('https://mediprisma.tw/app/?site=vghtpe&medcloud2=auto')).toBe(true)
-    expect(isMedcloudLaunchRoute(VGTPE_SITE_LAUNCH_URL)).toBe(false)
+    expect(isMedcloudLaunchRoute('https://mediprisma.tw/app/?site=vghtpe&medcloud2=auto')).toBe(false)
     expect(isMedcloudLaunchRoute('https://mediprisma.tw/app/')).toBe(false)
-    expect(isMedcloudLaunchRoute('https://mediprisma.tw/app/?medcloud2=auto&site=vghtpe&x=1')).toBe(false)
-    expect(isMedcloudLaunchRoute('https://example.com/app/?medcloud2=auto&site=vghtpe')).toBe(false)
+    expect(isMedcloudLaunchRoute('https://mediprisma.tw/app/?medcloud2=auto&x=1')).toBe(false)
+    expect(isMedcloudLaunchRoute('https://example.com/app/?medcloud2=auto')).toBe(false)
     expect(isMedcloudLaunchRoute('')).toBe(false)
   })
 })

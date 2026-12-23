@@ -1,7 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { useMedcloudAutoSummary } from '@/src/application/hooks/medical-summary/use-medcloud-auto-summary.hook'
 import { useMedcloudLaunchStore } from '@/src/application/launch/medcloud-launch.store'
-import { VGTPE_TVGHBRAIN_LOGICAL_MODEL_ID } from '@/src/application/launch/medcloud-launch-context'
 import { MEDICAL_SUMMARY_MODEL_ID } from '@/src/core/use-cases/medical-summary/generate-medical-summary.use-case'
 import { stopProgressiveImport, useProgressiveImportStore } from '@/src/application/stores/progressive-import.store'
 import { LocalBundleService } from '@/src/infrastructure/fhir/services/local-bundle.service'
@@ -95,7 +94,7 @@ describe('useMedcloudAutoSummary', () => {
     const generate = jest.fn(async () => undefined)
     useMedcloudLaunchStore.getState().queueSummary({
       messageId: 'message-auth',
-      modelId: VGTPE_TVGHBRAIN_LOGICAL_MODEL_ID,
+      modelId: 'openai-compatible-custom:launch-profile',
     })
     const { rerender } = renderHook((props: { authLoading: boolean }) =>
       useMedcloudAutoSummary({
@@ -106,7 +105,7 @@ describe('useMedcloudAutoSummary', () => {
         isGenerating: false,
         isRestoring: false,
         generationSlotKey: 'summary-slot-auth',
-        modelId: VGTPE_TVGHBRAIN_LOGICAL_MODEL_ID,
+        modelId: 'openai-compatible-custom:launch-profile',
         generate,
       }), {
         initialProps: { authLoading: true },
@@ -126,7 +125,7 @@ describe('useMedcloudAutoSummary', () => {
     const generate = jest.fn(async () => undefined)
     useMedcloudLaunchStore.getState().queueSummary({
       messageId: 'message-1',
-      modelId: VGTPE_TVGHBRAIN_LOGICAL_MODEL_ID,
+      modelId: 'openai-compatible-custom:launch-profile',
     })
     const { rerender } = renderHook((props: {
       dataReady: boolean
@@ -139,7 +138,7 @@ describe('useMedcloudAutoSummary', () => {
       isGenerating: false,
       isRestoring: props.isRestoring,
       generationSlotKey: 'summary-slot-1',
-      modelId: VGTPE_TVGHBRAIN_LOGICAL_MODEL_ID,
+      modelId: 'openai-compatible-custom:launch-profile',
       generate,
     }), {
       initialProps: { dataReady: false, isRestoring: true },
@@ -160,7 +159,7 @@ describe('useMedcloudAutoSummary', () => {
     const generate = jest.fn(async () => undefined)
     useMedcloudLaunchStore.getState().queueSummary({
       messageId: 'message-2',
-      modelId: VGTPE_TVGHBRAIN_LOGICAL_MODEL_ID,
+      modelId: 'openai-compatible-custom:launch-profile',
     })
 
     renderHook(() => useMedcloudAutoSummary({
@@ -206,18 +205,18 @@ describe('useMedcloudAutoSummary', () => {
     const generate = jest.fn(async () => undefined)
     useMedcloudLaunchStore.getState().queueSummary({
       messageId: 'message-existing',
-      modelId: VGTPE_TVGHBRAIN_LOGICAL_MODEL_ID,
+      modelId: 'openai-compatible-custom:launch-profile',
     })
 
     renderHook(() => useMedcloudAutoSummary({
       authLoading: false,
       hasPatient: true,
-      summaryModelId: VGTPE_TVGHBRAIN_LOGICAL_MODEL_ID,
+      summaryModelId: 'openai-compatible-custom:launch-profile',
       dataReady: true,
       isGenerating: false,
       isRestoring: false,
       generationSlotKey: 'summary-slot-existing',
-      modelId: VGTPE_TVGHBRAIN_LOGICAL_MODEL_ID,
+      modelId: 'openai-compatible-custom:launch-profile',
       generate,
     }))
 

@@ -115,9 +115,9 @@ MediPrisma 整合就診、用藥、檢驗與臨床文件，提供來源可回查
 | 範本與設定 | 登入使用者資料同步至 PostgreSQL；分享範本依公開或科別權限供他人閱讀 |
 | 使用統計 | 官方部署啟用 GA4，記錄功能使用事件；不記錄病歷內容、提示詞、AI 回覆或完整啟動網址，使用隨機瀏覽器識別值估算使用情形 |
 
-自訂模型的 Agent 模式通常須先通過使用合成資料的工具呼叫測試，且只取得瀏覽器綁定的 FHIR 工具。北榮受控啟動的院內模型採專用設定；機構憑證不會套用到一般外院路徑。
+自訂模型的 Agent 模式通常須先通過使用合成資料的工具呼叫測試，且只取得瀏覽器綁定的 FHIR 工具。
 
-清除本地資料不會一併刪除 PostgreSQL 中的帳號資料或第三方已收到的請求。登入與應用文件不依賴 Firebase Auth／Firestore；部分選用代理、App Check、分析或外部整合仍可能使用 `.env.example` 所列 Firebase 設定，本專案並非完全移除所有 Firebase SDK／服務。詳見 [隱私政策](PRIVACY_POLICY.md) 與 [安全說明](docs/SECURITY.md)。
+清除本地資料不會一併刪除 PostgreSQL 中的帳號資料或第三方已收到的請求。登入與應用文件不依賴 Firebase Auth／Firestore；部分選用代理、App Check 或外部整合仍可能使用 `.env.example` 所列 Firebase 設定，本專案並非完全移除所有 Firebase SDK／服務。詳見 [隱私政策](PRIVACY_POLICY.md) 與 [安全說明](docs/SECURITY.md)。
 
 ## 開發與部署
 
@@ -258,7 +258,7 @@ Use `npm run build:gh` or `npm run build:mediprisma` for static exports; these s
 
 Yi-Hsin Kuo, MD · Taipei Veterans General Hospital
 
-聯絡：[voho0000@gmail.com](mailto:voho0000@gmail.com)。問題與建議可透過 [GitHub Issues](https://github.com/voho0000/medical-note-smart-on-fhir/issues) 或 App 內回報功能提出。
+聯絡：[voho0000@gmail.com](mailto:voho0000@gmail.com)。問題與建議可透過 [GitHub Issues](https://github.com/voho0000/medical-note-smart-on-fhir/issues) 提出。
 
 本專案採 [Apache License 2.0](LICENSE)。作者與貢獻署名見 [NOTICE](NOTICE)。
 

@@ -19,7 +19,6 @@ import {
   useSetModelFor,
 } from '@/src/application/stores/model-prefs.store'
 import { useMedcloudLaunchStore } from '@/src/application/launch/medcloud-launch.store'
-import { VGTPE_TVGHBRAIN_LOGICAL_MODEL_ID } from '@/src/application/launch/medcloud-launch-context'
 
 const loadStore = () => {
   let mod!: typeof import('@/src/application/stores/model-prefs.store')
@@ -117,10 +116,10 @@ describe('model-prefs.store', () => {
     expect(result.current).toBe('gpt-5.4-nano')
 
     act(() => useMedcloudLaunchStore.getState().setRuntimeModelId(
-      VGTPE_TVGHBRAIN_LOGICAL_MODEL_ID,
+      'openai-compatible-custom:launch-profile',
     ))
 
-    expect(result.current).toBe(VGTPE_TVGHBRAIN_LOGICAL_MODEL_ID)
+    expect(result.current).toBe('openai-compatible-custom:launch-profile')
     expect(useModelPrefsStore.getState().prefs.chat).toBe('gpt-5.4-nano')
 
     act(() => useMedcloudLaunchStore.getState().clear())
@@ -133,14 +132,14 @@ describe('model-prefs.store', () => {
         prefs: { chat: 'gpt-5.4-nano', insights: 'gpt-5.4-nano' },
       })
       useMedcloudLaunchStore.getState().setRuntimeModelId(
-        VGTPE_TVGHBRAIN_LOGICAL_MODEL_ID,
+        'openai-compatible-custom:launch-profile',
       )
     })
     const { result } = renderHook(() => ({
       model: useModelPref('chat'),
       setModelFor: useSetModelFor(),
     }))
-    expect(result.current.model).toBe(VGTPE_TVGHBRAIN_LOGICAL_MODEL_ID)
+    expect(result.current.model).toBe('openai-compatible-custom:launch-profile')
 
     act(() => result.current.setModelFor('chat', 'gemini-3.1-flash-lite'))
 

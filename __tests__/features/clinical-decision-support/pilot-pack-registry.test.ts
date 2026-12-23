@@ -1,14 +1,8 @@
 /** HMC lists HF and lipid; existing route and Beta gates remain in force. */
 let mockMedcloudLaunchRoute = false
-let mockVghtpeUnattendedLaunch = false
 
 jest.mock('@/src/application/launch/medcloud-launch-route', () => ({
   isMedcloudLaunchRoute: () => mockMedcloudLaunchRoute,
-}))
-
-jest.mock('@/src/application/launch/medcloud-launch-context', () => ({
-  ...jest.requireActual('@/src/application/launch/medcloud-launch-context'),
-  isVghtpeUnattendedLaunch: () => mockVghtpeUnattendedLaunch,
 }))
 
 import {
@@ -47,7 +41,6 @@ function enableBeta(): void {
 describe('care pack visibility', () => {
   beforeEach(() => {
     mockMedcloudLaunchRoute = false
-    mockVghtpeUnattendedLaunch = false
     window.localStorage.clear()
     useBetaFeaturesStore.setState({ enabledByUser: {} })
   })
@@ -123,20 +116,11 @@ describe('care pack visibility', () => {
     }
   })
 
-  it('shows the released pack on the hospital\'s own unattended launch too', () => {
-    mockMedcloudLaunchRoute = true
-    mockVghtpeUnattendedLaunch = true
-
-    expect(visibleIds()).toEqual(RELEASED_PACK_IDS)
-    enableBeta()
-    expect(visibleIds()).toEqual(HOST_PACK_IDS)
-  })
 })
 
 describe('care pack default', () => {
   beforeEach(() => {
     mockMedcloudLaunchRoute = false
-    mockVghtpeUnattendedLaunch = false
     window.localStorage.clear()
     useBetaFeaturesStore.setState({ enabledByUser: {} })
   })

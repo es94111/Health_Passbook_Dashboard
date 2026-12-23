@@ -187,7 +187,6 @@ async function readable(client: PoolClient, actor: Actor, path: string, data: Js
     const manifest = await readStored(client, `templateBodies/${parts[1]}`)
     return !!manifest && readable(client, actor, manifest.path, manifest.data)
   }
-  if (root === 'labDataReports' || root === 'labReports') return actor.admin
   return false
 }
 

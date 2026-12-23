@@ -1,11 +1,9 @@
-// The `ai_result` classifier. Two very different call paths (the structured
-// slot job and the chat agent) share it, so a failure must land in the same
-// bucket whichever one produced it.
+// Why an AI call ended, as the local execution log records it.
 export {}
 
 import { AiError, AiErrorCode } from '@/src/core/errors'
 import { ContextOverflowError } from '@/src/shared/utils/context-budget'
-import { bucketDuration, classifyAiOutcome } from '@/src/application/telemetry/ai-outcome'
+import { classifyAiOutcome } from '@/src/application/utils/ai-outcome'
 
 function abortError(): Error {
   const error = new Error('Aborted')
@@ -64,22 +62,5 @@ describe('classifyAiOutcome', () => {
     expect(classifyAiOutcome(new Error('Internal server error'))).toBe('error')
     expect(classifyAiOutcome('a string')).toBe('error')
     expect(classifyAiOutcome(undefined)).toBe('error')
-  })
-})
-
-describe('bucketDuration', () => {
-  it('puts each boundary in the higher band', () => {
-    expect(bucketDuration(4_999)).toBe('lt5')
-    expect(bucketDuration(5_000)).toBe('5to15')
-    expect(bucketDuration(14_999)).toBe('5to15')
-    expect(bucketDuration(15_000)).toBe('15to45')
-    expect(bucketDuration(44_999)).toBe('15to45')
-    expect(bucketDuration(45_000)).toBe('gt45')
-  })
-
-  it('handles zero and nonsense without throwing', () => {
-    expect(bucketDuration(0)).toBe('lt5')
-    expect(bucketDuration(Number.NaN)).toBe('lt5')
-    expect(bucketDuration(-1)).toBe('lt5')
   })
 })

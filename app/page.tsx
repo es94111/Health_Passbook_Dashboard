@@ -46,7 +46,6 @@ import { useOnboarding } from "@/src/application/hooks/onboarding/use-onboarding
 import { NetworkStatusBanner } from "@/src/shared/components/NetworkStatusBanner"
 import { ProgressiveImportStatus } from "@/features/import-bundle/components/ProgressiveImportStatus"
 import { HospitalCaptureReasons } from "@/features/import-bundle/components/HospitalCaptureReasons"
-import { InteractionCheckRunner } from "@/features/clinical-summary/medications/components/InteractionCheckRunner"
 import { BUNDLE_CHANGED_EVENT } from "@/src/shared/utils/reset-on-bundle-change"
 import {
   ClinicalMobilePanelSwitcher,
@@ -613,7 +612,7 @@ function PageContent() {
           </div>
           <ClinicalPatientContext patient={patient} />
           {/* Header right cluster — kept lean (v0.4.0).
-              Less-used controls (theme, version, feedback, connection
+              Less-used controls (theme, version, connection
               info) live inside HeaderOverflowMenu (kebab); audience +
               language collapse into the same menu only on mobile so the
               bar never wraps on narrow screens. */}
@@ -754,9 +753,6 @@ function PageContent() {
             >
               <StableRightPanelFeature />
             </div>
-            {/* Shared by the 用藥 list and the right panel, so it lives with
-                neither: one request per medication list. */}
-            <InteractionCheckRunner />
             {detail && (
               <div
                 ref={detailOverlayRef}

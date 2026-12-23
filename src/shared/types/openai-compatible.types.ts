@@ -48,10 +48,6 @@ export interface OpenAiCompatibleProfile extends OpenAiCompatibleConfig {
   /** Ephemeral launch-managed profile. Its credential exists only in the
    * current page runtime and must never enter browser persistence. */
   runtimeOnly?: boolean
-  /** A launch integration may explicitly attest that its fixed upstream model
-   * supports the Agent contract. This is runtime-only trust metadata, never a
-   * substitute for or persisted result of the user endpoint capability probe. */
-  trustedAgentRuntime?: boolean
 }
 
 /** Keep the Settings list and every hydration/decryption pass bounded. Ten is

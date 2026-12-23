@@ -43,13 +43,9 @@ import {
   BUNDLE_CHANGE_SETTLED_EVENT,
 } from '@/src/shared/utils/reset-on-bundle-change'
 import { shouldAutoRunSummarySlot } from './auto-run-policy'
-import { runGenerationJob, type AiGenerationMeasurement, type AiRunMetrics } from './run-generation-job'
-import { withCollectorOperation } from '@/src/application/telemetry/collector-operation'
-import { estimateTokens } from '@/src/shared/utils/token-estimator'
-import { countContextResources } from '@/src/application/telemetry/patient-resource-counts'
+import { runGenerationJob } from './run-generation-job'
 import { isProgressiveAutoSummaryBlocked, useProgressiveImportStore } from '@/src/application/stores/progressive-import.store'
 import { isSummaryContinuation } from '@/src/shared/utils/reset-on-bundle-change'
-import type { AiSurface } from '@/src/application/telemetry/usage-analytics'
 import type {
   AiGenerationIssue,
   AiResultStore,
@@ -75,10 +71,6 @@ import { providerClinicalContextSafetyFraction } from './context-window-retry'
 /** Everything a feature's stream+parse producer gets from the engine. */
 export interface AiSlotRunContext {
   automatic?: boolean
-  /** Optional terminal measurement; does not change result/cache acceptance. */
-  measureResult?: (result: AiGenerationMeasurement) => void
-  /** Optional: the random diagnostic run ID, joined to the operation telemetry event. */
-  identifySummaryRun?: (runId: string) => void
   /** Exact model-fitted text sent by this run. */
   clinicalContext: string
   /** Exact identifying literals from the loaded Patient for final-boundary scrubs. */
@@ -141,9 +133,6 @@ export interface AiSlotGenerationConfig<T> {
   /** Slot key → encrypted-session-cache key. MUST keep the feature's
    *  historical format so already-stored user results stay readable. */
   cacheKeyFor: (slotKey: string) => string
-  /** Which AI surface this pipeline is, for the `ai_result` reliability event.
-   *  Omit and the pipeline reports nothing. */
-  analyticsSurface?: AiSurface
   cacheMaxAgeMs: number
   /** Optional replacement cache reader (summary: legacy v5 patient fallback).
    *  Writes always go through cacheKeyFor. */
@@ -151,10 +140,6 @@ export interface AiSlotGenerationConfig<T> {
   /** Streams + parses one generation; null = parse failed → 'PARSE_FAILED'.
    *  Any feature-specific modularization or retry policy lives in here. */
   run: (ctx: AiSlotRunContext) => Promise<T | null>
-  /** Measurements the producer took for THIS slot, read once after the run
-   *  settles and reported on `ai_result`. Omit when the feature measures
-   *  nothing beyond the end-to-end duration the engine already times. */
-  readRunMetrics?: (slotKey: string) => AiRunMetrics | undefined
   /** Read immutable provenance from a result. When supplied, a legacy result
    *  filed under the wrong model slot is presentation fallback only; it never
    *  masquerades as the selected model's own saved version. */
@@ -239,13 +224,11 @@ export function useAiSlotGeneration<T>(config: AiSlotGenerationConfig<T>): AiSlo
     requireDataReadyToGenerate,
     store,
     cacheKeyFor,
-    analyticsSurface,
     preserveAcrossContinuation = false,
     cacheMaxAgeMs,
     loadCached,
     run,
     resultModelId,
-    readRunMetrics,
     retainResultOnModelChange = false,
     contextTokenBudget,
     contextVariant,
@@ -335,9 +318,6 @@ export function useAiSlotGeneration<T>(config: AiSlotGenerationConfig<T>): AiSlo
     catalog: fittedCatalog,
     contextAdaptation,
     latencyBudgetScope,
-    // Usage analytics only: the size of the whole loaded chart, from the hook
-    // that already holds it.
-    patientCounts,
   } = useClinicalAiInput(
     resolvedContextLimit,
     'insights',
@@ -548,7 +528,6 @@ export function useAiSlotGeneration<T>(config: AiSlotGenerationConfig<T>): AiSlo
     if (requireDataReadyToGenerate && !dataReady) return
     if (store.getState().running[slotKey]) return
     const cancellationEpoch = cancellationEpochsRef.current.get(slotKey) ?? 0
-    const fedClinicalData = clinicalContextScope?.clinicalData ?? scopedClinicalData
     const runAbort = new AbortController()
     runAbortControllersRef.current.set(runAbort, slotKey)
     const unsubscribe = automatic ? useProgressiveImportStore.subscribe(() => {
@@ -560,37 +539,12 @@ export function useAiSlotGeneration<T>(config: AiSlotGenerationConfig<T>): AiSlo
       store,
       key: slotKey,
       cacheKey: cacheKeyFor(slotKey),
-      analytics: analyticsSurface
-        ? {
-          surface: analyticsSurface,
-          modelId: resolvedModelId,
-          // The adapted context is what actually goes out — measured here,
-          // after every fitting tier has been applied. Estimated once per
-          // run (inside this callback), never on a render.
-          contextTokens: estimateTokens(clinicalContext),
-          contextTrimmed: Boolean(contextAdaptation),
-          // How big the underlying chart is, as opposed to how much of it
-          // this run selected. Both numbers are needed to tell "the model
-          // choked on a huge context" from "the model choked even though we
-          // had already cut a huge chart down".
-          counts: patientCounts,
-          // The other half of that pair: what Data Selection and the fitting
-          // tiers actually left to send (the narrowed records, when a
-          // latency budget applied).
-          fedCounts: fedClinicalData
-            ? countContextResources(fedClinicalData)
-            : undefined,
-        }
-        : undefined,
       shouldCommit: () => (
         !runAbort.signal.aborted && (cancellationEpochsRef.current.get(slotKey) ?? 0) === cancellationEpoch
       ),
-      readRunMetrics: readRunMetrics ? () => readRunMetrics(slotKey) : undefined,
-      produce: (measureResult, identifySummaryRun, operation) =>
+      produce: () =>
         run({
           automatic,
-          measureResult,
-          identifySummaryRun,
           clinicalContext,
           piiLiterals,
           clinicalData: scopedClinicalData,
@@ -599,7 +553,7 @@ export function useAiSlotGeneration<T>(config: AiSlotGenerationConfig<T>): AiSlo
           catalog,
           locale,
           audience,
-          ai: withCollectorOperation(ai, operation),
+          ai,
           modelId: resolvedModelId,
           modelName: resolvedModelName,
           requestedModelId: selectedModelId,
@@ -625,7 +579,7 @@ export function useAiSlotGeneration<T>(config: AiSlotGenerationConfig<T>): AiSlo
         result: generatedResult,
       })
     }
-  }, [stopAi, modelUnavailable, slotKey, requireDataReadyToGenerate, dataReady, contextAdaptation, store, cacheKeyFor, run, clinicalContext, piiLiterals, scopedClinicalData, catalog, locale, audience, ai, resolvedModelId, resolvedModelName, selectedModelId, resolvedContextLimit, allowResultRetention, resultScope, runtimeModelId, analyticsSurface, patientCounts, readRunMetrics, patient, clinicalNowMs, clinicalContextScope])
+  }, [stopAi, modelUnavailable, slotKey, requireDataReadyToGenerate, dataReady, contextAdaptation, store, cacheKeyFor, run, clinicalContext, piiLiterals, scopedClinicalData, catalog, locale, audience, ai, resolvedModelId, resolvedModelName, selectedModelId, resolvedContextLimit, allowResultRetention, resultScope, runtimeModelId, patient, clinicalNowMs, clinicalContextScope])
 
   const generate = useCallback(() => generateRun(false), [generateRun])
 

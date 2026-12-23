@@ -1,12 +1,9 @@
-import { buildSummaryReport } from '@/src/shared/utils/summary-diagnostics'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { useUnifiedAi } from '@/src/application/hooks/ai/use-unified-ai.hook'
 import { CUSTOM_OPENAI_MODEL_ID } from '@/src/shared/constants/ai-models.constants'
 import type { OpenAiCompatibleProfile } from '@/src/shared/types/openai-compatible.types'
 import { useAiExecutionDiagnosticsStore } from '@/src/application/stores/ai-execution-diagnostics.store'
 import { createModelExecution, reportModelExecution } from '@/src/shared/utils/ai-model-execution'
-import { cancelCollectorRequests } from '@/src/application/telemetry/collector'
-import { mockCollectorPermission } from '../../../helpers/collector-permissions'
 
 const mockStream = jest.fn()
 const mockQuery = jest.fn()
@@ -35,9 +32,6 @@ function setMockAiConfigState(next: Partial<MockAiConfigState>) {
   for (const listener of mockStoreListeners) listener(mockAiConfigState, previousState)
 }
 
-jest.mock('@/src/infrastructure/telemetry/collector-auth', () => ({
-  captureCollectorAuth: async () => ({ getToken: async () => 'synthetic-firebase-token' }),
-}))
 
 jest.mock('@/src/application/stores/ai-config.store', () => ({
   useAiConfigStore: Object.assign(jest.fn(), {
@@ -62,83 +56,12 @@ jest.mock('@/src/infrastructure/ai/streaming/stream-orchestrator', () => ({
 }))
 
 describe('useUnifiedAi cancellation', () => {
-  it.each([['MedicalSummaryCardProgressTimeoutError','timeout'],['AbortError','aborted']])('preserves %s in the consented full report',async(name,outcome)=>{
+  it.each([['MedicalSummaryCardProgressTimeoutError','timeout'],['AbortError','aborted']])('preserves %s in the local execution log',async(name,outcome)=>{
     const controller=new AbortController()
     mockStream.mockImplementationOnce(async options=>{options.onChunk('synthetic partial');const reason=new Error('synthetic');reason.name=name;controller.abort(reason)})
     const {result}=renderHook(()=>useUnifiedAi())
     await act(async()=>{await result.current.stream([{role:'user',content:'synthetic'}],{modelId:'gpt-5.4-nano',operationKey:'PRIVATE-PATIENT',diagnosticFeature:'medical-summary',signal:controller.signal,summaryDiagnostics:{runId:'10000000-0000-4000-8000-000000000001',attempt:1,lane:'full',inspect:()=> 'incomplete'}})})
-    const report=JSON.parse(buildSummaryReport(useAiExecutionDiagnosticsStore.getState().records))
-    expect(report.executions[0].outcome).toBe(outcome)
-  })
-  it('classifies a completed unparseable response as parse phase', async () => {
-    const permission = mockCollectorPermission()
-    window.history.replaceState({}, '', '/?site=vghtpe')
-    jest.mocked(fetch).mockResolvedValue({status:201} as Response)
-    mockStream.mockImplementationOnce(async options=>options.onChunk('SYNTHETIC INVALID'))
-    const {result}=renderHook(()=>useUnifiedAi())
-    try {
-      await act(async()=>{await result.current.stream([{role:'user',content:'synthetic'}],{
-        modelId:'gpt-5.4-nano',operationKey:'synthetic-summary',diagnosticFeature:'medical-summary',summaryDiagnostics:{runId:'10000000-0000-4000-8000-000000000001',attempt:1,lane:'full',inspect:()=> 'invalid'},
-      })})
-      await waitFor(()=>expect(fetch).toHaveBeenCalled())
-      expect(JSON.parse(String(jest.mocked(fetch).mock.calls.at(-1)?.[1]?.body))).toMatchObject({error_class:'parse_failed',response_complete:true,diagnostics:{phase:'parse'}})
-    } finally {cancelCollectorRequests();permission.restore();window.history.replaceState({},'', '/')}
-  })
-  it('correlates all watchdog retries with technical-only automatic payloads', async () => {
-    const permission = mockCollectorPermission()
-    window.history.replaceState({}, '', '/?site=vghtpe')
-    useAiExecutionDiagnosticsStore.getState().clearAll()
-    useAiExecutionDiagnosticsStore.getState().beginSummaryRun('PRIVATE-PATIENT','10000000-0000-4000-8000-000000000001')
-    jest.mocked(fetch).mockResolvedValue({ status: 201 } as Response)
-    const { result } = renderHook(() => useUnifiedAi())
-    try {
-      for (let attempt = 1; attempt <= 3; attempt++) {
-        const controller = new AbortController()
-        mockStream.mockImplementationOnce(async (options) => {
-          options.onChunk('SYNTHETIC-OUTPUT Bearer openai-key')
-          const timeout = new Error('watchdog'); timeout.name = 'MedicalSummaryCardProgressTimeoutError'
-          controller.abort(timeout)
-        })
-        await act(async () => {
-          await result.current.stream([{ role: 'user', content: 'SYNTHETIC-PROMPT' }], {
-            signal: controller.signal, modelId: 'gpt-5.4-nano', diagnosticFeature: 'medical-summary', operationKey: 'PRIVATE-PATIENT',
-            summaryDiagnostics: { runId: '10000000-0000-4000-8000-000000000001', attempt, lane: 'full', inspect: () => 'incomplete' },
-          })
-        })
-        await waitFor(() => expect(fetch).toHaveBeenCalledTimes(attempt))
-        await new Promise(resolve => setTimeout(resolve, 0))
-      }
-      const wires = jest.mocked(fetch).mock.calls.map(call => JSON.parse(String(call[1]?.body)))
-      expect(wires.map(w => w.diagnostics.summary_attempt.attempt)).toEqual([1, 2, 3])
-      expect(wires.every(w => w.schema_version === 11 && w.error_class === 'timeout')).toBe(true)
-      expect(JSON.stringify(wires)).not.toMatch(/SYNTHETIC-PROMPT|SYNTHETIC-OUTPUT|PRIVATE-PATIENT|openai-key/)
-      expect(useAiExecutionDiagnosticsStore.getState().records).toHaveLength(3)
-      expect(useAiExecutionDiagnosticsStore.getState().records[0].outputData).not.toContain('openai-key')
-    } finally { cancelCollectorRequests(); permission.restore(); window.history.replaceState({}, '', '/') }
-  })
-  it.each(['query', 'stream'] as const)('completes %s while an enabled collector is offline, without forwarding full diagnostics', async (transport) => {
-    const permission = mockCollectorPermission()
-    window.history.replaceState({}, '', '/?site=vghtpe')
-
-    jest.mocked(fetch).mockRejectedValue(new Error('collector offline'))
-    if (transport === 'query') mockQuery.mockResolvedValueOnce({ text: 'SYNTHETIC-ANSWER', metadata: {} })
-    else mockStream.mockImplementationOnce(async (options) => { options.onChunk('SYNTHETIC-ANSWER') })
-    try {
-      const { result } = renderHook(() => useUnifiedAi())
-      let answer: string | undefined
-      await act(async () => {
-        answer = await result.current[transport]([{ role: 'user', content: 'SYNTHETIC-CLINICAL-TEXT' }], {
-          modelId: 'gpt-5.4-nano', operationKey: 'SYNTHETIC-PATIENT-ID', diagnosticFeature: 'medical-summary',
-        })
-      })
-      expect(answer).toBe('SYNTHETIC-ANSWER')
-      expect(result.current.error).toBeNull()
-      expect(result.current.isLoading).toBe(false)
-      await waitFor(() => expect(fetch).toHaveBeenCalled())
-      const wire = String(jest.mocked(fetch).mock.calls.at(-1)?.[1]?.body)
-      expect(wire).not.toMatch(/SYNTHETIC-CLINICAL-TEXT|SYNTHETIC-PATIENT-ID|SYNTHETIC-ANSWER|messages|outputData/)
-      expect(JSON.parse(wire)).toMatchObject({ feature: 'summary', sample_kind: 'request', status: 'completed' })
-    } finally { cancelCollectorRequests(); permission.restore(); window.history.replaceState({}, '', '/') }
+    expect(useAiExecutionDiagnosticsStore.getState().records.at(-1)?.outcome).toBe(outcome)
   })
   it.each(['stream', 'query'] as const)('keeps actual provenance in %s diagnostics and forwards it to result owners', async (transport) => {
     const execution = reportModelExecution(createModelExecution('gemini-3.8-flash'), 'gemini-3.1-flash-lite')
@@ -418,46 +341,5 @@ describe('useUnifiedAi cancellation', () => {
 
     expect((rejection as Error).name).toBe('AbortError')
     expect(result.current.isLoading).toBe(false)
-  })
-})
-
-describe('useUnifiedAi collector template', () => {
-  it('a custom summary query reaches the collector as v9 with its template', async () => {
-    const permission = mockCollectorPermission()
-    window.history.replaceState({}, '', '/?site=vghtpe')
-    jest.mocked(fetch).mockReset().mockResolvedValue({ status: 201 } as Response)
-    mockQuery.mockResolvedValueOnce({ text: 'SYNTHETIC-ANSWER', metadata: {} })
-    const { result } = renderHook(() => useUnifiedAi())
-    try {
-      await act(async () => {
-        await result.current.query([{ role: 'user', content: 'SYNTHETIC-PROMPT' }], {
-          modelId: 'gpt-5.4-nano', diagnosticFeature: 'clinical-insights', operationKey: 'PRIVATE-PATIENT',
-          collectorContext: { template: { id: 'changes', title: '重要變化' } },
-        })
-      })
-      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
-      const wire = JSON.parse(String(jest.mocked(fetch).mock.calls[0][1]?.body))
-      expect(wire).toMatchObject({ schema_version: 11, feature: 'insights', sample_kind: 'request',
-        diagnostics: { template: { id: 'changes', title: '重要變化' } } })
-      expect(JSON.stringify(wire)).not.toMatch(/SYNTHETIC-PROMPT|SYNTHETIC-ANSWER|PRIVATE-PATIENT/)
-    } finally { cancelCollectorRequests(); permission.restore(); window.history.replaceState({}, '', '/') }
-  })
-
-  it.each(['query', 'stream'] as const)('a %s request reports the token counts the AI service returned', async (transport) => {
-    const permission = mockCollectorPermission()
-    window.history.replaceState({}, '', '/?site=vghtpe')
-    jest.mocked(fetch).mockReset().mockResolvedValue({ status: 201 } as Response)
-    if (transport === 'query') mockQuery.mockResolvedValueOnce({ text: 'SYNTHETIC-ANSWER', metadata: { usage: { inputTokens: 12345, outputTokens: 678 } } })
-    else mockStream.mockImplementationOnce(async (options) => { options.onChunk('SYNTHETIC-ANSWER'); options.onUsage({ inputTokens: 12345, outputTokens: 678 }) })
-    const { result } = renderHook(() => useUnifiedAi())
-    try {
-      await act(async () => {
-        await result.current[transport]([{ role: 'user', content: 'SYNTHETIC-PROMPT' }], { modelId: 'gpt-5.4-nano', diagnosticFeature: 'chat' })
-      })
-      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
-      const wire = JSON.parse(String(jest.mocked(fetch).mock.calls[0][1]?.body))
-      expect(wire).toMatchObject({ schema_version: 11, feature: 'chat', sample_kind: 'request', status: 'completed' })
-      expect(wire.diagnostics.usage).toEqual({ input_tokens: 12345, output_tokens: 678 })
-    } finally { cancelCollectorRequests(); permission.restore(); window.history.replaceState({}, '', '/') }
   })
 })

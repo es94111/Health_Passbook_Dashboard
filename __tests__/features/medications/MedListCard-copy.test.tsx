@@ -32,12 +32,6 @@ jest.mock('@/src/application/providers/right-panel.provider', () => ({
 jest.mock('@/src/application/providers/clinical-tab-activity.provider', () => ({
   useClinicalTabActivity: () => true,
 }))
-const mockTrack = jest.fn()
-jest.mock('@/src/application/telemetry/usage-analytics', () => ({
-  trackEvent: (...args: unknown[]) => mockTrack(...args),
-  markUserTrigger: jest.fn(),
-  useTrackView: jest.fn(),
-}))
 jest.mock('sonner', () => ({ toast: { success: jest.fn(), dismiss: jest.fn() } }))
 const toastSuccess = toast.success as unknown as jest.Mock
 
@@ -81,7 +75,6 @@ describe('MedListCard — 複製現在用藥 on the 使用中 list', () => {
   beforeEach(() => {
     mockAudience = 'medical'
     useOutpatientPrefsStore.setState({ byUser: {} })
-    mockTrack.mockReset()
     writeText = jest.fn().mockResolvedValue(undefined)
     Object.assign(navigator, { clipboard: { writeText } })
   })
@@ -103,7 +96,6 @@ describe('MedListCard — 複製現在用藥 on the 使用中 list', () => {
     expect(title).toBe('已複製 2 項現在用藥，可直接貼進病歷。')
     const { container } = render(<>{options.description}</>)
     expect(container).toHaveTextContent('沒有放入：AMOXICILLIN 500 MG')
-    expect(mockTrack).toHaveBeenCalledWith('handoff_copy', { mode: 'meds_tab' })
     unmount()
 
     // The same chart through the 總覽 card.
