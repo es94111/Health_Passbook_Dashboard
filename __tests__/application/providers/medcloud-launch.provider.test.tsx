@@ -13,7 +13,6 @@ import { PROGRESSIVE_IMPORT_EVENT, stopProgressiveImport, useProgressiveImportSt
 import { LocalBundleService } from '@/src/infrastructure/fhir/services/local-bundle.service'
 
 const launchHref = MEDCLOUD_AUTO_LAUNCH_URL
-const CREDENTIAL = 'a256gcm.v1.synthetic'
 
 function extensionMessage(
   messageId = 'message-1',
@@ -221,7 +220,7 @@ describe('MedcloudLaunchProvider', () => {
 
     act(() => window.dispatchEvent(extensionMessage(
       'message-secret-on-external-route',
-      CREDENTIAL,
+      'synthetic',
       null,
     )))
     await act(async () => { await Promise.resolve() })
