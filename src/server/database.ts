@@ -61,6 +61,17 @@ export async function ensureDatabaseSchema(): Promise<void> {
         uploaded_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         PRIMARY KEY (owner_uid, id)
       );
+      -- Files are kept in parts. Only records from the first release have encrypted_file.
+      ALTER TABLE medical_archive_records ALTER COLUMN encrypted_file DROP NOT NULL;
+      -- Parts arrive before their record exists, so they refer to the account only.
+      CREATE TABLE IF NOT EXISTS medical_archive_parts (
+        owner_uid TEXT NOT NULL REFERENCES app_users(uid) ON DELETE CASCADE,
+        record_id UUID NOT NULL,
+        position INTEGER NOT NULL CHECK (position >= 0),
+        encrypted_data BYTEA NOT NULL,
+        uploaded_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (owner_uid, record_id, position)
+      );
     `).then(() => undefined).catch((error) => {
       schemaReady = undefined
       throw error

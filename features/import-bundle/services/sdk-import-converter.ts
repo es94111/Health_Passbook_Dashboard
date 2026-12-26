@@ -4,9 +4,8 @@ import {
   parseJsonBytes,
   type SdkConversionReport,
 } from '@/vendor/nhi-fhir-bridge-sdk-json/browser.js'
+import { MEDICAL_ARCHIVE_MAX_FILE_BYTES, MEDICAL_ARCHIVE_MAX_FILE_MB } from '@/src/shared/types/medical-archive'
 import type { ClinicalSourceMetadata } from '@/src/core/entities/clinical-data.entity'
-
-const MAX_SDK_IMPORT_BYTES = 32 * 1024 * 1024
 
 export interface PreparedLocalImport {
   bundle: Record<string, unknown>
@@ -57,8 +56,8 @@ export function convertLocalImportBytes(bytes: ArrayBuffer): PreparedLocalImport
     return { bundle: parsed, originalFhir: new Blob([bytes], { type: 'application/fhir+json' }) }
   }
 
-  if (bytes.byteLength > MAX_SDK_IMPORT_BYTES) {
-    throw new Error('SDK JSON exceeds the 32 MB conversion limit')
+  if (bytes.byteLength > MEDICAL_ARCHIVE_MAX_FILE_BYTES) {
+    throw new Error(`SDK JSON exceeds the ${MEDICAL_ARCHIVE_MAX_FILE_MB} MB conversion limit`)
   }
   const converted = convertSdkJsonToFhir(parsed, { identifierMode: 'masked' })
   return {
