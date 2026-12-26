@@ -65,7 +65,7 @@ function convertInWorker(bytes: ArrayBuffer): Promise<PreparedLocalImport> {
     const conversionTimeout = window.setTimeout(() => {
       worker.terminate()
       reject(new Error(`本機資料轉換逾時（停在 ${lastPhase} 階段）`))
-    }, 30_000)
+    }, 30_000 + (bytes.byteLength / 1024 / 1024) * 1_000)
     const finish = () => {
       window.clearTimeout(startupTimeout)
       window.clearTimeout(conversionTimeout)
@@ -96,8 +96,8 @@ function convertInWorker(bytes: ArrayBuffer): Promise<PreparedLocalImport> {
         ))
       }
     }
-    const workerBytes = bytes.slice(0)
-    worker.postMessage({ bytes: workerBytes }, [workerBytes])
+    // Moved, not copied: a large file must not be in memory twice.
+    worker.postMessage({ bytes }, [bytes])
   })
 }
 
@@ -110,7 +110,7 @@ export async function prepareLocalImportFile(file: File): Promise<PreparedLocalI
   try {
     return await convertInWorker(bytes)
   } catch (error) {
-    if (error instanceof WorkerStartupError) return convertOnMainThread(bytes)
+    if (error instanceof WorkerStartupError) return convertOnMainThread(await file.arrayBuffer())
     throw error
   }
 }

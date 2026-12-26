@@ -96,7 +96,7 @@ MediPrisma 整合就診、用藥、檢驗與臨床文件，提供來源可回查
 |---|---|
 | SMART on FHIR | 由 EHR 啟動或 standalone launch，使用 OAuth 2.0 與 PKCE 讀取授權範圍內的 FHIR 資料 |
 | 本機 FHIR Bundle | 匯入 `.json`，在瀏覽器中讀取與整理 |
-| 健康存摺 SDK JSON | 在瀏覽器轉換為 FHIR，保留轉換來源資訊；SDK JSON 轉換上限為 32 MB |
+| 健康存摺 SDK JSON | 在瀏覽器轉換為 FHIR，保留轉換來源資訊；SDK JSON 轉換上限為 256 MB |
 | 示範病人 | 本版不提供內建病人或模擬資料；請匯入自己的 FHIR Bundle 或 SDK JSON |
 | Medcloud 整合 | 配合擴充套件交接資料並執行自動摘要；需要對應的整合環境 |
 
@@ -160,7 +160,7 @@ npm run dev
 
 1. 設定 `APP_OWNER_EMAIL`，填入自己的 Google 帳號電子郵件。只有這個帳號能登入，它也是應用管理員；沒有設定時會拒絕所有登入。伺服器核對 Google 已驗證的信箱，並用 Google 帳號的固定識別碼限制每筆病歷的存取。正式環境使用 HTTPS。
 2. 用 `openssl rand -hex 32` 產生獨立的資料金鑰，用來加密病歷庫和已儲存的 AI 對話。沒有設定金鑰時，病歷庫不會出現，對話也不會存到伺服器。先前以明文儲存的對話，會在設定金鑰後第一次讀取時改成密文；更早的資料庫備份仍含明文，請自行淘汰。將它放進主機的秘密設定 `MEDICAL_ARCHIVE_KEY`，或在 OpenBao 的 `kv/apps/mediprisma/medical-archive` 加入 `key` 欄位，並設定 `OPENBAO_MEDICAL_ARCHIVE_KEY_PATH=kv/apps/mediprisma/medical-archive/key`。金鑰不能提交到 Git，也不要與資料庫備份放在同一處。使用 OpenBao 時，這個欄位需保留原值，請勿加入 AI 金鑰的自動輪換排程。
-3. 重啟服務後，登入並選擇右上角的「帳號 → 歷史病歷」，上傳單一病人的 FHIR Bundle 或健康存摺 SDK JSON。單檔上限 32 MiB，每個帳號最多 100 份、合計 256 MiB。反向代理若有流量限制，須允許這個路由接收有效大小的請求。
+3. 重啟服務後，登入並選擇右上角的「帳號 → 歷史病歷」，上傳單一病人的 FHIR Bundle 或健康存摺 SDK JSON。單檔上限 256 MiB，每個帳號最多 100 份、合計 1 GiB。檔案會分成每段 4 MiB 上傳並個別加密，反向代理只需允許 4 MiB 的請求。
 
 同一帳號可以跨裝置開啟已儲存的病歷。病歷庫保存原始 JSON，包含原檔中的識別資料。伺服器會為已授權的讀取解密，PostgreSQL 及其備份儲存的是檔案密文，病歷 API 回應禁止快取。如果主機與資料庫分開部署，請讓 PostgreSQL 連線使用可驗證的 TLS。使用 AI 功能時會沿用原本的資料傳送流程。
 
