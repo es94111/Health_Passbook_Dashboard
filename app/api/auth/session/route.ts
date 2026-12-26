@@ -1,11 +1,13 @@
 import { getAppUser } from '@/src/server/auth'
+import { isDataKeyConfigured } from '@/src/server/encryption'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
 export async function GET(request: Request): Promise<Response> {
   try {
-    return Response.json({ user: await getAppUser(request) }, {
+    const user = await getAppUser(request)
+    return Response.json({ user, medicalArchiveAvailable: Boolean(user) && isDataKeyConfigured() }, {
       headers: { 'cache-control': 'no-store' },
     })
   } catch {

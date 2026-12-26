@@ -1,8 +1,10 @@
 // Authentication provider backed by the self-hosted session API
 'use client'
 
-import { createContext, useContext, useRef, useState, useEffect, type ReactNode } from 'react'
+import { createContext, useContext, useState, useEffect, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
+import { toast } from 'sonner'
+import { useOptionalLanguage } from './language.provider'
 import { db, doc, getDoc, setDoc, onSnapshot, type DocumentSnapshot, type QuerySnapshot } from '@/src/infrastructure/firebase/firestore-client'
 import { useConnectivityStore } from '@/src/application/stores/connectivity.store'
 import { QUOTA_CONFIG } from '@/src/shared/config/quota.config'
@@ -15,13 +17,6 @@ import { notifyBundleChanged } from '@/src/shared/utils/reset-on-bundle-change'
 import { serializeLocalBundleMutation } from '@/src/infrastructure/fhir/services/local-bundle-mutation-queue'
 import { waitForGuestTemplateStorageWrites } from "@/src/shared/utils/template-device-storage"
 
-import { setUserProps, trackEvent } from '@/src/application/telemetry/usage-analytics'
-import {
-  detectLaunchSource,
-  detectSite,
-  detectWorkstation,
-} from '@/src/application/telemetry/launch-context'
-import { useAppVersion } from '@/src/shared/hooks/use-app-version.hook'
 import { syncBetaFeaturesForAccount } from '@/src/application/services/beta-features-sync'
 import { syncOutpatientPrefsForAccount } from '@/src/application/services/outpatient-prefs-sync'
 export interface User {
@@ -38,6 +33,7 @@ export interface AuthContextType {
   isAnonymous: boolean
   anonymousUid: null
   loading: boolean
+  medicalArchiveAvailable?: boolean
   signInWithGoogle: () => Promise<void>
   signOut: () => Promise<void>
   dailyUsage: number
@@ -51,29 +47,27 @@ export interface AuthContextType {
   whisperLimit: number
 }
 
+const SIGN_OUT_TIMEOUT_MS = 10_000
+
 const AuthContext = createContext<AuthContextType | undefined>(undefined)
 
 // Helper: Get today's date string (YYYY-MM-DD)
 const getTodayString = () => new Date().toISOString().split('T')[0]
 
-// Usage analytics: one `app_launch` per page load after an account is available.
-let launchReported = false
-
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient()
+  const language = useOptionalLanguage()
   const [user, setUser] = useState<User | null>(null)
   const [activeUid, setActiveUid] = useState<string | null>(null)
   const isAnonymous = false
   // Keep the same pending state on the server and first client render so auth-dependent text can hydrate.
   const [loading, setLoading] = useState(true)
+  const [medicalArchiveAvailable, setMedicalArchiveAvailable] = useState(false)
   const [dailyUsage, setDailyUsage] = useState(0)
   const [perplexityUsage, setPerplexityUsage] = useState(0)
   const [whisperUsage, setWhisperUsage] = useState(0)
 
   const dailyLimit = QUOTA_CONFIG.DAILY_LIMIT
-  // Usage analytics are keyed by the account id locally; the id is never sent.
-  const reportedUidRef = useRef<string | null>(null)
-  const appVersion = useAppVersion()
   const perplexityLimit = QUOTA_CONFIG.PERPLEXITY_DAILY_LIMIT
   const whisperLimit = QUOTA_CONFIG.WHISPER_DAILY_LIMIT
 
@@ -83,23 +77,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       try {
         const response = await fetch('/api/auth/session', { credentials: 'same-origin', cache: 'no-store' })
         if (!response.ok) throw new Error('Session lookup failed')
-        const payload = await response.json() as { user: User | null }
+        const payload = await response.json() as { user: User | null; medicalArchiveAvailable?: boolean }
         if (!active) return
         const nextUser = payload.user ?? null
         setUser(nextUser)
+        setMedicalArchiveAvailable(Boolean(nextUser && payload.medicalArchiveAvailable))
         setActiveUid(nextUser?.uid ?? null)
-        if (nextUser && reportedUidRef.current !== nextUser.uid) {
-          reportedUidRef.current = nextUser.uid
-          void detectLaunchSource().then((launchSource) => {
-            const site = detectSite()
-            const workstation = detectWorkstation()
-            if (!launchReported) {
-              launchReported = true
-              trackEvent('app_launch', { launch_source: launchSource, site, workstation })
-            }
-            setUserProps({ auth_kind: 'google', launch_source: launchSource, site, workstation })
-          })
-        }
         if (nextUser) {
           try {
             const userRef = doc(db, 'users', nextUser.uid)
@@ -119,6 +102,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } catch {
         if (active) {
           setUser(null)
+          setMedicalArchiveAvailable(false)
           setActiveUid(null)
           setDailyUsage(0)
           setPerplexityUsage(0)
@@ -145,13 +129,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!signedInUid) return
     return syncOutpatientPrefsForAccount(signedInUid)
   }, [signedInUid])
-
-  // Reported separately from the sign-in properties: the version is fetched
-  // from /version.json at runtime (same source as the version chip) and can
-  // resolve before or after the auth listener fires.
-  useEffect(() => {
-    if (appVersion) setUserProps({ app_version: appVersion })
-  }, [appVersion])
 
   // Usage listener uses the app's document API and only runs for signed-in accounts.
   useEffect(() => {
@@ -191,36 +168,52 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     window.location.assign(new URL('/api/auth/google', window.location.origin).toString())
   }
 
+  /** Clears this device first, so an unreachable server cannot leave keys or records behind. */
   const signOut = async () => {
     setLoading(true)
+    let deviceCleared = true
+    const clear = async (step: () => unknown) => {
+      try {
+        await step()
+      } catch (error) {
+        deviceCleared = false
+        console.warn('Failed to clear device data at sign-out:', error)
+      }
+    }
     try {
-      const response = await fetch('/api/auth/logout', {
-        method: 'POST',
-        credentials: 'same-origin',
-      })
-      if (!response.ok) throw new Error('Unable to sign out')
-      setUser(null)
-      setActiveUid(null)
-      setDailyUsage(0)
-      setPerplexityUsage(0)
-      setWhisperUsage(0)
-      reportedUidRef.current = null
-
-      useAiConfigStore.getState().clearAllKeys()
-      clearSmartSession()
-      await clearSessionKey().catch(error => {
-        console.warn('Failed to clear device credential key', error)
-      })
-
-      await serializeLocalBundleMutation(async () => {
+      await clear(() => useAiConfigStore.getState().clearAllKeys())
+      await clear(clearSmartSession)
+      await clear(clearSessionKey)
+      await clear(() => serializeLocalBundleMutation(async () => {
         const importId = LocalBundleService.getActiveImportId()
         await LocalBundleService.clear()
         purgeAiResultCaches(importId)
         notifyBundleChanged()
-        await queryClient.invalidateQueries()
-      })
+      }))
+      if (!deviceCleared) toast.error(language?.t.auth.signOutDeviceFailed ?? 'Some data could not be cleared from this device.')
+
+      try {
+        const response = await fetch('/api/auth/logout', {
+          method: 'POST',
+          credentials: 'same-origin',
+          signal: AbortSignal.timeout(SIGN_OUT_TIMEOUT_MS),
+        })
+        if (!response.ok) throw new Error('Unable to sign out')
+      } catch {
+        // The session cookie is HttpOnly: only the server can end it, so keep
+        // showing the account rather than claim that sign-out finished.
+        toast.error(language?.t.auth.signOutServerFailed ?? 'The server could not confirm sign-out. Try again.')
+        return
+      }
+      setUser(null)
+      setMedicalArchiveAvailable(false)
+      setActiveUid(null)
+      setDailyUsage(0)
+      setPerplexityUsage(0)
+      setWhisperUsage(0)
     } finally {
       setLoading(false)
+      void queryClient.invalidateQueries()
     }
   }
 
@@ -229,6 +222,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     isAnonymous,
     anonymousUid: null,
     loading,
+    medicalArchiveAvailable,
     signInWithGoogle,
     signOut,
     dailyUsage,

@@ -33,7 +33,6 @@ import { PersonalizationSdkError } from '@voho0000/personalization-sdk'
 import { registerCarePacks } from '@voho0000/personalized-care/registry'
 import { CARE_PACKS, setLocaleLayer } from '@voho0000/personalized-care'
 import { isMedcloudLaunchRoute } from '@/src/application/launch/medcloud-launch-route'
-import { isVghtpeUnattendedLaunch } from '@/src/application/launch/medcloud-launch-context'
 import { isBetaFeaturesEnabledInBrowser } from '@/src/application/stores/beta-features.store'
 import { isPilotPack } from './pilot-gate'
 import type { CdssPatientProfile, ClinicalGuidelinePack } from '../types'
@@ -121,10 +120,9 @@ export const HOST_CARE_PACKS = HOST_PACKS
 // the Beta switch is flipped, with no reload and no module-graph reset.
 function isVisible(pack: ClinicalGuidelinePack): boolean {
   if (pack.enabled) return true
-  // The hospital's own hand-off (medcloud2=auto&site=vghtpe) follows the
-  // Beta switch like a plain visit does; any other unattended launch shows
-  // released guidance only, whatever a tester left switched on.
-  if (isMedcloudLaunchRoute() && !isVghtpeUnattendedLaunch()) return false
+  // An unattended launch shows released guidance only, whatever a tester
+  // left switched on.
+  if (isMedcloudLaunchRoute()) return false
   return isBetaFeaturesEnabledInBrowser() || isPilotPack(pack.id)
 }
 

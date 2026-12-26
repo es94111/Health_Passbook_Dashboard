@@ -7,7 +7,6 @@ import { QueryProvider } from '@/src/application/providers/query-provider'
 
 let resolveSessionLookup: ((response: Response) => void) | undefined
 const originalFetch = globalThis.fetch
-jest.mock('@/src/application/telemetry/usage-analytics', () => ({ setUserProps: jest.fn(), trackEvent: jest.fn() }))
 jest.mock('@/src/shared/hooks/use-app-version.hook', () => ({ useAppVersion: () => null }))
 jest.mock('@/src/application/services/beta-features-sync', () => ({ syncBetaFeaturesForAccount: jest.fn() }))
 jest.mock('@/src/application/services/outpatient-prefs-sync', () => ({ syncOutpatientPrefsForAccount: jest.fn() }))

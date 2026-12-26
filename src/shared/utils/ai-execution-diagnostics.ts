@@ -1,5 +1,17 @@
 import type { AiModelExecution } from '@/src/core/entities/ai-model-execution.entity'
-import type { SummaryAttempt, AiReport } from '@/src/shared/contracts/collector-event'
+
+/** Measurements of one summary request, kept with its local execution record. */
+export interface SummaryAttempt {
+  run_id: string
+  request_id: string
+  attempt: number
+  lane: 'fast' | 'full' | 'batch' | 'reports'
+  output_chars: number
+  last_chunk_ms: number | null
+  parse_state: 'empty' | 'incomplete' | 'invalid' | 'valid' | 'unknown'
+}
+
+export type AiExecutionFailure = 'error' | 'timeout' | 'aborted' | 'context_overflow' | 'quota' | 'parse_failed'
 
 export type AiExecutionStatus = 'completed' | 'error' | 'aborted'
 
@@ -20,7 +32,7 @@ export interface AiExecutionDiagnosticRecord {
   errorMessage: string | null
   status: AiExecutionStatus
   technical?: SummaryAttempt
-  outcome?: AiReport['executions'][number]['outcome']
+  outcome?: AiExecutionFailure | null
 }
 
 export interface AiExecutionDiagnosticsExport {

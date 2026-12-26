@@ -19,11 +19,6 @@ jest.mock('@/src/application/launch/medcloud-launch-route', () => ({
   isMedcloudLaunchRoute: () => mockMedcloudLaunchRoute,
 }))
 
-jest.mock('@/src/application/launch/medcloud-launch-context', () => ({
-  ...jest.requireActual('@/src/application/launch/medcloud-launch-context'),
-  isVghtpeUnattendedLaunch: () => false,
-}))
-
 jest.mock('@voho0000/personalized-care', () => {
   const actual = jest.requireActual('@voho0000/personalized-care')
   const [released] = actual.CARE_PACKS

@@ -1,7 +1,7 @@
 'use client'
 
 import { diagnosticUuid, redactDiagnosticText, type SummaryDiagnosticContext } from '@/src/shared/utils/summary-diagnostics'
-import type { SummaryAttempt, AiReport } from '@/src/shared/contracts/collector-event'
+import type { AiExecutionFailure, SummaryAttempt } from '@/src/shared/utils/ai-execution-diagnostics'
 /**
  * Unified AI Hook
  * Provides a consistent interface for AI operations across all features
@@ -34,7 +34,7 @@ import {
   type AiExecutionStatus,
 } from '@/src/application/stores/ai-execution-diagnostics.store'
 
-import { beginCollectorObservation, collectorFeature, collectorError, type CollectorContext } from '@/src/application/telemetry/collector'
+import { classifyAiOutcome } from '@/src/application/utils/ai-outcome'
 
 interface UseUnifiedAiOptions {
   defaultModel?: string
@@ -63,8 +63,6 @@ interface QueryOptions {
   operationKey?: string
   /** Human-readable owner included in the downloaded diagnostics bundle. */
   diagnosticFeature?: string
-  /** Only aggregate measurements; never pass diagnostics records or operationKey. */
-  collectorContext?: CollectorContext
 }
 
 interface StreamOptions extends QueryOptions {
@@ -169,10 +167,6 @@ export function useUnifiedAi(options: UseUnifiedAiOptions = {}) {
       const timestamp = new Date().toISOString()
       let modelExecution = createModelExecution(queryOptions?.requestedModelId ?? modelId, modelId, openAiCompatible?.modelId)
       let outputData = ''
-      const collector = beginCollectorObservation({
-        ...queryOptions?.collectorContext, feature: collectorFeature(queryOptions?.diagnosticFeature),
-        modelId, sampleKind: 'request', mode: 'query',
-      })
       const record = (status: AiExecutionStatus, errorMessage: string | null = null) => {
         useAiExecutionDiagnosticsStore.getState().addRecord({
           version: 1,
@@ -217,14 +211,10 @@ export function useUnifiedAi(options: UseUnifiedAiOptions = {}) {
         queryOptions?.onModelExecution?.(modelExecution)
         queryOptions?.onOutputTruncated?.(result.metadata.outputTruncated === true)
         outputData = result.text
-        collector.finish({ outcome: 'ok', phase: 'request', responseComplete: result.metadata.outputTruncated !== true, usage: result.metadata.usage,
-          modelId: modelExecution.actualModelId ?? modelId,
-          modelSource: modelExecution.actualModelId ? 'reported' : 'configured' })
         record('completed')
         options.onSuccess?.(outputData)
         return outputData
       } catch (err) {
-        collector.finish({ outcome: collectorError(err), phase: 'request', responseComplete: false })
         if (err instanceof Error && err.name === 'AbortError') {
           record('aborted', err.message)
           throw err
@@ -276,11 +266,6 @@ export function useUnifiedAi(options: UseUnifiedAiOptions = {}) {
 
       let modelExecution = createModelExecution(streamOptions?.requestedModelId ?? modelId, modelId, openAiCompatible?.modelId)
       let fullText = ''
-      let reportedUsage: { inputTokens?: number; outputTokens?: number } | undefined
-      const collector = beginCollectorObservation({
-        ...streamOptions?.collectorContext, feature: collectorFeature(streamOptions?.diagnosticFeature),
-        modelId, sampleKind: 'request', mode: 'stream',
-      })
       const timestamp = new Date().toISOString()
       const diagnosticNow = () => { try { return performance.now() } catch { return Date.now() } }
       const diagnosticStart = streamOptions?.summaryDiagnostics ? diagnosticNow() : 0
@@ -299,7 +284,7 @@ export function useUnifiedAi(options: UseUnifiedAiOptions = {}) {
       const abortOutcome = () => abortController.signal.reason instanceof Error &&
         abortController.signal.reason.name === 'MedicalSummaryCardProgressTimeoutError' ? 'timeout' as const : 'aborted' as const
       let recorded = false
-      const record = (status: AiExecutionStatus, errorMessage: string | null = null, outcome: AiReport['executions'][number]['outcome'] = status === 'completed' ? null : status === 'aborted' ? abortOutcome() : 'error') => {
+      const record = (status: AiExecutionStatus, errorMessage: string | null = null, outcome: AiExecutionFailure | null = status === 'completed' ? null : status === 'aborted' ? abortOutcome() : 'error') => {
         if (recorded) return
         recorded = true
         useAiExecutionDiagnosticsStore.getState().addRecord({
@@ -354,9 +339,7 @@ export function useUnifiedAi(options: UseUnifiedAiOptions = {}) {
             modelExecution = { ...modelExecution, ...execution }
             streamOptions?.onModelExecution?.(modelExecution)
           },
-          onUsage: (usage) => { reportedUsage = usage },
           onChunk: (chunk: string) => {
-            if (chunk.length > 0) collector.firstChunk()
             if (chunk.length > fullText.length) lastChunkMs = Math.max(0, Math.round(diagnosticNow() - diagnosticStart))
             fullText = chunk
             streamOptions?.onChunk?.(chunk)
@@ -367,7 +350,6 @@ export function useUnifiedAi(options: UseUnifiedAiOptions = {}) {
         // instead of rejecting. Structured callers still need a hard stop so
         // they neither parse buffered text nor launch their parse-retry pass.
         if (abortController.signal.aborted) {
-          collector.finish({ summaryAttempt: technical(), outcome: abortOutcome(), phase: 'stream', responseComplete: false })
           record('aborted', 'The operation was aborted')
           if (streamOptions?.throwOnAbort) {
             const abortError = new Error('The operation was aborted')
@@ -379,16 +361,11 @@ export function useUnifiedAi(options: UseUnifiedAiOptions = {}) {
 
         streamOptions?.onComplete?.(fullText)
         const parseFailed = ['invalid', 'incomplete', 'empty'].includes(technical()?.parse_state ?? '')
-        collector.finish({ summaryAttempt: technical(), outcome: parseFailed ? 'parse_failed' : 'ok', phase: parseFailed ? 'parse' : 'stream', responseComplete: true, usage: reportedUsage,
-          modelId: modelExecution.actualModelId ?? modelId,
-          modelSource: modelExecution.actualModelId ? 'reported' : 'configured' })
         record(parseFailed ? 'error' : 'completed', null, parseFailed ? 'parse_failed' : null)
         options.onSuccess?.(fullText)
         return fullText
       } catch (err) {
-        const classified = collectorError(err)
-        const failure = classified === 'ok' ? 'error' : classified
-        collector.finish({ summaryAttempt: technical(), outcome: abortController.signal.aborted ? abortOutcome() : failure, phase: 'stream', responseComplete: false })
+        const failure = classifyAiOutcome(err)
         if (abortController.signal.aborted) {
           const abortReason = abortController.signal.reason
           record(

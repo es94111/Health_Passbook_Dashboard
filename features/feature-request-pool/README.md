@@ -9,7 +9,7 @@ Cloud-only shared feature requests. Everyone can read visible requests; a real F
 - Requests publish immediately. The form requires a no-patient-information confirmation and accepts no attachments or comments.
 - One reversible vote per account per request.
 - Authors can edit for 30 minutes while a request is still evaluating, and can withdraw without deleting it.
-- The verified `voho0000@gmail.com` account can change status, add an official update, and hide or restore requests.
+- The deployment owner (`APP_OWNER_EMAIL`) can change status, add an official update, and hide or restore requests.
 - Public request documents do not contain the author's uid or email. Ownership and votes are stored in private collections.
 
 ## Firestore collections

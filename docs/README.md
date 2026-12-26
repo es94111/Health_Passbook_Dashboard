@@ -15,7 +15,6 @@
 | [AI Agent](AI_AGENT_IMPLEMENTATION.md) | Agent loop、工具與安全邊界 | `run-deep-mode-agent.ts`、`fhir-tools.ts` |
 | [Medical Chat](MEDICAL_CHAT.md) | 對話 UI、歷史、範本、語音 | `features/medical-chat/`、chat hooks |
 | [Prompt Gallery](PROMPT_GALLERY.md) | 範本類型、篩選、分享與相容性 | `features/prompt-gallery/` |
-| [Feedback](FEEDBACK_SETUP.md) | 回饋端點與部署設定 | `app/api/feedback/route.ts`、feedback feature |
 | [Security](SECURITY.md) | 已實作控制、限制與部署檢查 | 儲存、代理、CSP、CI |
 | [前端效能基準](PERFORMANCE_BASELINE.md) | 臨床工作區 p95、測試門檻與重跑方式 | `workspace-performance.spec.ts` |
 | [Privacy policy](../PRIVACY_POLICY.md) | 實際資料處理說明 | FHIR、Firestore、AI、回饋流程 |
@@ -37,7 +36,6 @@
 | [Deep-mode handoff](DEEP-MODE-HANDOFF.md) | 評測交接；原日期的工作狀態 |
 | [Deep-mode ledger](DEEP-MODE-HARNESS-LEDGER.md) | 實測紀錄；未於本次更新數據 |
 | [Loop app iteration](LOOP-ENGINEERING-APP-ITERATION.md) | 自動迭代工作線 |
-| [使用統計設計](USAGE-ANALYTICS-PLAN-2026-09-03.md) | 設計與實作時點紀錄；不是目前未提交狀態 |
 | [門診流程規劃](plans/outpatient/README.md) | 7 份需求／規劃，非已上線功能 |
 | [WIP 工作線](WIP.md) | 工作目錄保留項目與待辦 |
 | [清理審核單](REPO-CLEANUP-REVIEW-2026-09-08.md) | 核准範圍與後續死碼候選 |

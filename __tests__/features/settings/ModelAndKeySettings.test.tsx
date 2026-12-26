@@ -319,7 +319,7 @@ describe('ModelAndKeySettings progressive disclosure', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /隱私與裝置保存/ }))
     expect(screen.getByRole('switch', {
-      name: '在此裝置記住雲端 AI 與工具金鑰',
+      name: '在此裝置記住 AI 與工具金鑰',
     })).toBeDisabled()
 
     fireEvent.click(screen.getByRole('button', { name: /^雲端 AI 0 \/ 3/ }))
@@ -1328,7 +1328,7 @@ describe('ModelAndKeySettings progressive disclosure', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /隱私與裝置保存/ }))
     const persistenceSwitch = screen.getByRole('switch', {
-      name: '在此裝置記住雲端 AI 與工具金鑰',
+      name: '在此裝置記住 AI 與工具金鑰',
     })
     expect(persistenceSwitch).not.toBeChecked()
     fireEvent.click(persistenceSwitch)

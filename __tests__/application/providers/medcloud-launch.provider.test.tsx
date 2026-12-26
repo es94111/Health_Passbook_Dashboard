@@ -1,47 +1,23 @@
-import { webcrypto } from 'crypto'
-import { act, cleanup, render, waitFor } from '@testing-library/react'
+import { act, render, waitFor } from '@testing-library/react'
 import { MedcloudLaunchProvider } from '@/src/application/providers/medcloud-launch.provider'
-import {
-  MEDCLOUD_AUTO_LAUNCH_URL,
-  MEDCLOUD_LAUNCH_CONTEXT_ACK_TYPE,
-  VGTPE_HMC_MEDCLOUD_LAUNCH_URL,
-  VGTPE_HMC_SITE_LAUNCH_URL,
-  VGTPE_SITE_LAUNCH_URL,
-  VGTPE_TVGHBRAIN_LOGICAL_MODEL_ID,
-  VGTPE_TVGHBRAIN_PROFILE_ID,
-} from '@/src/application/launch/medcloud-launch-context'
+import { MEDCLOUD_AUTO_LAUNCH_URL } from '@/src/application/launch/medcloud-launch-context'
 import { useAiConfigStore } from '@/src/application/stores/ai-config.store'
-import {
-  MODEL_PREF_DEFAULTS,
-  useModelPrefsStore,
-} from '@/src/application/stores/model-prefs.store'
+import { useModelPrefsStore } from '@/src/application/stores/model-prefs.store'
 import { useSummaryPrefsStore } from '@/src/application/stores/medical-summary-prefs.store'
 import { useSafetyPrefsStore } from '@/src/application/stores/safety-prefs.store'
 import { createEmptyOpenAiCompatibleConfig } from '@/src/shared/types/openai-compatible.types'
 import { useMedcloudLaunchStore } from '@/src/application/launch/medcloud-launch.store'
 import { MEDICAL_SUMMARY_MODEL_ID } from '@/src/core/use-cases/medical-summary/generate-medical-summary.use-case'
-import { SAFETY_ALERTS_MODEL_ID } from '@/src/core/use-cases/safety-alerts/generate-safety-alerts.use-case'
 import { BUNDLE_CHANGE_SETTLED_EVENT } from '@/src/shared/utils/reset-on-bundle-change'
 import { PROGRESSIVE_IMPORT_EVENT, stopProgressiveImport, useProgressiveImportStore } from '@/src/application/stores/progressive-import.store'
 import { LocalBundleService } from '@/src/infrastructure/fhir/services/local-bundle.service'
 
-const launchHref = 'https://mediprisma.tw/app/?medcloud2=auto&site=vghtpe'
-const ENCRYPTED_RUNTIME_SECRET =
-  'a256gcm.v1.AAECAwQFBgcICQoL.xdA13rrC_SiHbJycmQY.VPy_M14qGoZF29EY9sG1Qw'
-const jsdomCrypto = globalThis.crypto
-
-beforeAll(() => {
-  Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: true })
-})
-
-afterAll(() => {
-  Object.defineProperty(globalThis, 'crypto', { value: jsdomCrypto, configurable: true })
-})
+const launchHref = MEDCLOUD_AUTO_LAUNCH_URL
 
 function extensionMessage(
   messageId = 'message-1',
-  credential: string | null = ENCRYPTED_RUNTIME_SECRET,
-  site: 'vghtpe' | null = 'vghtpe',
+  credential: string | null = null,
+  site: 'vghtpe' | null = null,
 ) {
   const event = new MessageEvent('message', {
     data: {
@@ -149,16 +125,6 @@ describe('MedcloudLaunchProvider', () => {
     data.mockRestore()
   })
 
-  it('does not rearm a stopped VGH launch when credentials arrive after a manual chart', async () => {
-    render(<MedcloudLaunchProvider launchHref={launchHref}><div>app</div></MedcloudLaunchProvider>)
-    act(() => useProgressiveImportStore.setState({ pendingRunId: 'run-a', stoppedRuns: { 'run-a': 'patient-changed' } }))
-    act(() => useProgressiveImportStore.setState({ pendingRunId: null, stoppedRuns: {} }))
-    settleImportedBundle()
-    act(() => window.dispatchEvent(extensionMessage('late-credential')))
-    await waitFor(() => expect(postMessage).toHaveBeenCalled())
-    expect(useMedcloudLaunchStore.getState().pendingSummary).toBeNull()
-  })
-
   it('keeps a generic delivery failure recoverable for the same run', () => {
     render(<MedcloudLaunchProvider launchHref={MEDCLOUD_AUTO_LAUNCH_URL}><div>app</div></MedcloudLaunchProvider>)
     act(() => useProgressiveImportStore.setState({ pendingRunId: 'run-a', stoppedRuns: { 'run-a': 'failed' } }))
@@ -194,90 +160,7 @@ describe('MedcloudLaunchProvider', () => {
     active.mockRestore()
   })
 
-  it('activates the runtime-only profile, selects it everywhere, and acknowledges', async () => {
-    const { unmount } = render(
-      <MedcloudLaunchProvider launchHref={launchHref}>
-        <div>app</div>
-      </MedcloudLaunchProvider>,
-    )
-
-    act(() => window.dispatchEvent(extensionMessage()))
-
-    await waitFor(() => expect(
-      useAiConfigStore.getState().openAiCompatibleProfiles[0],
-    ).toMatchObject({
-      profileId: VGTPE_TVGHBRAIN_PROFILE_ID,
-      runtimeOnly: true,
-      apiKey: 'runtime-secret',
-    }))
-    expect(useMedcloudLaunchStore.getState().runtimeModelId)
-      .toBe(VGTPE_TVGHBRAIN_LOGICAL_MODEL_ID)
-    expect(useModelPrefsStore.getState().prefs).toEqual({
-      chat: 'gemini-2.5-flash-lite',
-      insights: 'gemini-2.5-flash-lite',
-    })
-    expect(useSummaryPrefsStore.getState().modelId).toBe('gemini-2.5-flash-lite')
-    expect(useSafetyPrefsStore.getState().modelId).toBe('gemini-2.5-flash-lite')
-    expect(useMedcloudLaunchStore.getState().pendingSummary).toBeNull()
-
-    settleImportedBundle()
-    await waitFor(() => expect(useMedcloudLaunchStore.getState().pendingSummary).toEqual({
-      messageId: 'message-1',
-      modelId: VGTPE_TVGHBRAIN_LOGICAL_MODEL_ID,
-    }))
-    expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({
-      source: 'mediprisma',
-      type: MEDCLOUD_LAUNCH_CONTEXT_ACK_TYPE,
-      messageId: 'message-1',
-    }), 'https://mediprisma.tw')
-    expect(Array.from({ length: localStorage.length }, (_, index) => (
-      localStorage.getItem(localStorage.key(index) ?? '') ?? ''
-    )).join('\n')).not.toContain('runtime-secret')
-
-    unmount()
-    expect(useAiConfigStore.getState().openAiCompatibleProfiles).toHaveLength(0)
-    expect(useMedcloudLaunchStore.getState().runtimeModelId).toBeNull()
-  })
-
-  describe('HMC preview hospital launch', () => {
-    const previousOrigin = process.env.NEXT_PUBLIC_INTRANET_AI_ORIGIN
-    afterEach(() => {
-      if (previousOrigin === undefined) delete process.env.NEXT_PUBLIC_INTRANET_AI_ORIGIN
-      else process.env.NEXT_PUBLIC_INTRANET_AI_ORIGIN = previousOrigin
-    })
-    const launch = async (href: string, messageId: string) => {
-      render(<MedcloudLaunchProvider launchHref={href}><div>app</div></MedcloudLaunchProvider>)
-      act(() => window.dispatchEvent(extensionMessage(messageId)))
-      await waitFor(() => expect(useAiConfigStore.getState().openAiCompatibleProfiles[0])
-        .toMatchObject({ profileId: VGTPE_TVGHBRAIN_PROFILE_ID, runtimeOnly: true }))
-    }
-
-    it('starts the automatic launch on the intranet Luna and keeps tvghbrain installed', async () => {
-      process.env.NEXT_PUBLIC_INTRANET_AI_ORIGIN = 'https://ai-vghtpe.mediprisma.tw'
-      await launch(VGTPE_HMC_MEDCLOUD_LAUNCH_URL, 'message-hmc-auto')
-      expect(useMedcloudLaunchStore.getState().runtimeModelId).toBe('gpt-6-luna')
-      settleImportedBundle()
-      await waitFor(() => expect(useMedcloudLaunchStore.getState().pendingSummary)
-        .toEqual({ messageId: 'message-hmc-auto', modelId: 'gpt-6-luna' }))
-    })
-
-    it('stays on tvghbrain when the build has no intranet gateway', async () => {
-      delete process.env.NEXT_PUBLIC_INTRANET_AI_ORIGIN
-      await launch(VGTPE_HMC_MEDCLOUD_LAUNCH_URL, 'message-hmc-no-gateway')
-      expect(useMedcloudLaunchStore.getState().runtimeModelId).toBe(VGTPE_TVGHBRAIN_LOGICAL_MODEL_ID)
-    })
-
-    it('stays on tvghbrain for a site-only HMC launch and for the production automatic launch', async () => {
-      process.env.NEXT_PUBLIC_INTRANET_AI_ORIGIN = 'https://ai-vghtpe.mediprisma.tw'
-      await launch(VGTPE_HMC_SITE_LAUNCH_URL, 'message-hmc-site')
-      expect(useMedcloudLaunchStore.getState().runtimeModelId).toBe(VGTPE_TVGHBRAIN_LOGICAL_MODEL_ID)
-      cleanup()
-      await launch(launchHref, 'message-app-auto')
-      expect(useMedcloudLaunchStore.getState().runtimeModelId).toBe(VGTPE_TVGHBRAIN_LOGICAL_MODEL_ID)
-    })
-  })
-
-  it('uses the ordinary default model for an external auto launch without installing VGH runtime', async () => {
+  it('uses the ordinary default model for an external auto launch without installing a connection', async () => {
     useModelPrefsStore.setState({
       prefs: { chat: 'custom-chat', insights: 'custom-insights' },
     })
@@ -313,44 +196,6 @@ describe('MedcloudLaunchProvider', () => {
     }))
   })
 
-  it('selects VGHBrain for a site-only launch without queuing an automatic summary', async () => {
-    render(
-      <MedcloudLaunchProvider launchHref={VGTPE_SITE_LAUNCH_URL}>
-        <div>app</div>
-      </MedcloudLaunchProvider>,
-    )
-
-    act(() => window.dispatchEvent(extensionMessage('message-site-only')))
-
-    await waitFor(() => expect(
-      useAiConfigStore.getState().openAiCompatibleProfiles[0]?.profileId,
-    ).toBe(VGTPE_TVGHBRAIN_PROFILE_ID))
-    settleImportedBundle()
-    expect(useMedcloudLaunchStore.getState().runtimeModelId)
-      .toBe(VGTPE_TVGHBRAIN_LOGICAL_MODEL_ID)
-    expect(useSummaryPrefsStore.getState().modelId).toBe('gemini-2.5-flash-lite')
-    expect(useMedcloudLaunchStore.getState().pendingSummary).toBeNull()
-    expect(postMessage).toHaveBeenCalledTimes(1)
-  })
-
-  it('waits for the VGH credential when the imported Bundle settles first', async () => {
-    render(
-      <MedcloudLaunchProvider launchHref={launchHref}>
-        <div>app</div>
-      </MedcloudLaunchProvider>,
-    )
-
-    settleImportedBundle()
-    expect(useMedcloudLaunchStore.getState().pendingSummary).toBeNull()
-
-    act(() => window.dispatchEvent(extensionMessage('message-bundle-first')))
-
-    await waitFor(() => expect(useMedcloudLaunchStore.getState().pendingSummary).toEqual({
-      messageId: 'message-bundle-first',
-      modelId: VGTPE_TVGHBRAIN_LOGICAL_MODEL_ID,
-    }))
-  })
-
   it('ignores a site context that does not match the route controls', async () => {
     render(
       <MedcloudLaunchProvider launchHref={MEDCLOUD_AUTO_LAUNCH_URL}>
@@ -358,7 +203,7 @@ describe('MedcloudLaunchProvider', () => {
       </MedcloudLaunchProvider>,
     )
 
-    act(() => window.dispatchEvent(extensionMessage('message-wrong-site')))
+    act(() => window.dispatchEvent(extensionMessage('message-wrong-site', null, 'vghtpe')))
     await act(async () => { await Promise.resolve() })
 
     expect(useAiConfigStore.getState().openAiCompatibleProfiles).toHaveLength(0)
@@ -366,7 +211,7 @@ describe('MedcloudLaunchProvider', () => {
     expect(postMessage).not.toHaveBeenCalled()
   })
 
-  it('rejects a VGH credential on the external default-model route', async () => {
+  it('rejects a credential on the external default-model route', async () => {
     render(
       <MedcloudLaunchProvider launchHref={MEDCLOUD_AUTO_LAUNCH_URL}>
         <div>app</div>
@@ -375,7 +220,7 @@ describe('MedcloudLaunchProvider', () => {
 
     act(() => window.dispatchEvent(extensionMessage(
       'message-secret-on-external-route',
-      ENCRYPTED_RUNTIME_SECRET,
+      'synthetic',
       null,
     )))
     await act(async () => { await Promise.resolve() })
@@ -398,13 +243,10 @@ describe('MedcloudLaunchProvider', () => {
     expect(postMessage).not.toHaveBeenCalled()
 
     act(() => useAiConfigStore.setState({ credentialsHydrating: false }))
-    await waitFor(() => expect(
-      useAiConfigStore.getState().openAiCompatibleProfiles[0]?.profileId,
-    ).toBe(VGTPE_TVGHBRAIN_PROFILE_ID))
-    expect(postMessage).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(postMessage).toHaveBeenCalledTimes(1))
   })
 
-  it('acknowledges a successful retry without queuing or decrypting it again', async () => {
+  it('acknowledges a successful retry without queuing it again', async () => {
     render(
       <MedcloudLaunchProvider launchHref={launchHref}>
         <div>app</div>
@@ -425,34 +267,13 @@ describe('MedcloudLaunchProvider', () => {
     expect(useMedcloudLaunchStore.getState().pendingSummary).toBeNull()
   })
 
-  it('does not acknowledge or install a profile when authentication fails', async () => {
-    render(
-      <MedcloudLaunchProvider launchHref={launchHref}>
-        <div>app</div>
-      </MedcloudLaunchProvider>,
-    )
-
-    act(() => window.dispatchEvent(extensionMessage(
-      'message-invalid',
-      `${ENCRYPTED_RUNTIME_SECRET.slice(0, -1)}A`,
-    )))
-
-    await act(async () => { await Promise.resolve() })
-    expect(useAiConfigStore.getState().openAiCompatibleProfiles).toHaveLength(0)
-    expect(useMedcloudLaunchStore.getState().pendingSummary).toBeNull()
-    expect(postMessage).not.toHaveBeenCalled()
-  })
-
-  it('clears the in-memory credential and queued launch on page exit', async () => {
+  it('clears the queued launch on page exit', async () => {
     render(
       <MedcloudLaunchProvider launchHref={launchHref}>
         <div>app</div>
       </MedcloudLaunchProvider>,
     )
     act(() => window.dispatchEvent(extensionMessage()))
-    await waitFor(() => expect(
-      useAiConfigStore.getState().openAiCompatibleProfiles,
-    ).toHaveLength(1))
     settleImportedBundle()
     await waitFor(() => expect(
       useMedcloudLaunchStore.getState().pendingSummary,
@@ -469,29 +290,6 @@ describe('MedcloudLaunchProvider', () => {
     })
     expect(useSummaryPrefsStore.getState().modelId).toBe('gemini-2.5-flash-lite')
     expect(useSafetyPrefsStore.getState().modelId).toBe('gemini-2.5-flash-lite')
-  })
-
-  it('recovers stale runtime-only preferences on a later launch without Medcloud parameters', async () => {
-    useModelPrefsStore.setState({
-      prefs: {
-        chat: VGTPE_TVGHBRAIN_LOGICAL_MODEL_ID,
-        insights: VGTPE_TVGHBRAIN_LOGICAL_MODEL_ID,
-      },
-    })
-    useSummaryPrefsStore.setState({ modelId: VGTPE_TVGHBRAIN_LOGICAL_MODEL_ID })
-    useSafetyPrefsStore.setState({ modelId: VGTPE_TVGHBRAIN_LOGICAL_MODEL_ID })
-
-    render(
-      <MedcloudLaunchProvider launchHref="https://mediprisma.tw/app/">
-        <div>app</div>
-      </MedcloudLaunchProvider>,
-    )
-
-    await waitFor(() => expect(useModelPrefsStore.getState().prefs).toEqual(
-      MODEL_PREF_DEFAULTS,
-    ))
-    expect(useSummaryPrefsStore.getState().modelId).toBe(MEDICAL_SUMMARY_MODEL_ID)
-    expect(useSafetyPrefsStore.getState().modelId).toBe(SAFETY_ALERTS_MODEL_ID)
   })
 
   it('ignores messages from a different origin', () => {

@@ -6,6 +6,7 @@ const mockUser = { uid: 'fixture-account-a', email: 'a@example.com', emailVerifi
 
 jest.mock('@/src/server/auth', () => ({
   getAppUser: jest.fn(async () => mockUser),
+  isAppOwner: jest.fn(() => true),
   isSameOriginWrite: jest.fn(() => true),
 }))
 jest.mock('@/src/server/database', () => ({

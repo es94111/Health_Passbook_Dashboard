@@ -1,16 +1,12 @@
 import type { NextConfig } from "next";
 import path from "path";
 import { optionalBuildConfig, writeOptionalBuildTsconfig } from "./scripts/optional-build-config.mjs";
-import { execFileSync } from 'node:child_process';
 import { resolveAppVersion, writeVersionFile } from './scripts/app-version.mjs';
 
 // Commit date as YYYY.M.D; also written to public/version.json, which the
 // running app fetches (useAppVersion) for the version shown in settings.
 const appVersion = resolveAppVersion(__dirname);
 writeVersionFile(__dirname, appVersion);
-
-let collectorRevision = 'unknown';
-try { collectorRevision = execFileSync('git', ['rev-parse', '--short=12', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch {}
 
 const isGhPages = process.env.GITHUB_PAGES === "true";
 
@@ -43,13 +39,9 @@ const nextConfig: NextConfig = {
   ...(process.env.NODE_ENV === 'development'
     ? { allowedDevOrigins: ['127.0.0.1', '192.168.1.112'] }
     : {}),
-  // Explicit synthetic-only loopback relay for the isolated HF calculator preview.
-  ...(process.env.NODE_ENV === 'development' && process.env.NEXT_PUBLIC_HF_LOCAL_PREVIEW_RELAY === 'synthetic'
-    ? { async rewrites() { return ['dry-run', 'predict'].map(operation => ({ source: '/__hf-local-preview/hf/v1/' + operation, destination: 'http://127.0.0.1:3004/hf/v1/' + operation })); } }
-    : {}),
   // Static export is only required for the GitHub Pages deploy. In dev mode
   // (and on Vercel) we want the full Next.js server so dynamic API routes
-  // like /api/feedback work. Without this gate, `output: "export"` forces
+  // like /api/data work. Without this gate, `output: "export"` forces
   // every route to be statically renderable, which breaks API routes.
   ...(isStaticExport ? { output: "export" as const } : { output: "standalone" as const }),
   images: { unoptimized: true },
@@ -92,8 +84,6 @@ const nextConfig: NextConfig = {
   env: {
     NEXT_PUBLIC_BASE_PATH: basePath,
     ...optional.env,
-    NEXT_PUBLIC_COLLECTOR_APP_VERSION: appVersion,
-    NEXT_PUBLIC_COLLECTOR_BUILD_REVISION: collectorRevision,
     // App version is no longer baked in here — useAppVersion fetches it from
     // /version.json at runtime (written above from the commit date).
   },
@@ -102,7 +92,7 @@ const nextConfig: NextConfig = {
   // X-Frame-Options dropped on purpose: its only "allow-list" value is
   // ALLOW-FROM which Chrome ignores, so the SAMEORIGIN default blocks the
   // EHR-FHIR Bridge extension from embedding this app inside HIS pages
-  // (NHI 健保存摺, vghtpe). We rely on CSP frame-ancestors instead —
+  // (NHI 健保存摺). We rely on CSP frame-ancestors instead —
   // modern browsers honour CSP over the legacy header. Restrict to a
   // whitelist of trusted HIS hosts (plus 'self' so the app's own
   // /smart/launch flow keeps working).
@@ -119,7 +109,6 @@ const nextConfig: NextConfig = {
             value:
               "frame-ancestors 'self' " +
               "https://myhealthbank.nhi.gov.tw " +
-              "https://*.vghtpe.gov.tw " +
               "http://localhost:5001"  // mock-his
           },
           { key: 'X-Content-Type-Options', value: 'nosniff' },

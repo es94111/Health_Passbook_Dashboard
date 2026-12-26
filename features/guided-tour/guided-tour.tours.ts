@@ -494,8 +494,8 @@ export const GUIDED_TOURS: GuidedTourDefinition[] = [
   {
     id: 'settings',
     icon: 'sliders',
-    title: { 'zh-TW': '設定與回報', en: 'Settings and feedback' },
-    description: { 'zh-TW': 'AI 偏好、Beta、問題回報、許願池', en: 'AI preferences, Beta, feedback, wishes' },
+    title: { 'zh-TW': '設定', en: 'Settings' },
+    description: { 'zh-TW': 'AI 偏好、Beta、許願池', en: 'AI preferences, Beta, wishes' },
     steps: [
       {
         id: 'settings',
@@ -503,8 +503,8 @@ export const GUIDED_TOURS: GuidedTourDefinition[] = [
         target: '[data-tour="right-tab-settings"]',
         title: { 'zh-TW': '設定分成兩頁', en: 'Settings has two pages' },
         body: {
-          'zh-TW': '「AI 偏好設定」管理翻譯解讀、自訂端點與金鑰；「顯示與關於」有主題、字級、Beta 開關（不需登入）、問題回報與功能許願池。',
-          en: 'AI preferences covers translation, custom endpoints and keys. Display & about has theme, text size, the Beta switch (no sign-in), feedback and the wish list.',
+          'zh-TW': '「AI 偏好設定」管理翻譯解讀、自訂端點與金鑰；「顯示與關於」有主題、字級、Beta 開關（不需登入）與功能許願池。',
+          en: 'AI preferences covers translation, custom endpoints and keys. Display & about has theme, text size, the Beta switch (no sign-in) and the wish list.',
         },
       },
     ],

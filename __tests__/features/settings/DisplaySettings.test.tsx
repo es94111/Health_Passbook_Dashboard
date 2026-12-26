@@ -42,10 +42,6 @@ jest.mock('@/src/application/hooks/chat/use-fhir-context.hook', () => ({
   isLocalBundleFhirUrl: () => false,
 }))
 
-jest.mock('@/features/feedback/components/FeedbackDialog', () => ({
-  FeedbackDialog: () => null,
-}))
-
 jest.mock('@/features/feature-request-pool', () => ({
   FeatureRequestPoolDialog: () => null,
 }))

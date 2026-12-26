@@ -9,7 +9,6 @@ import { scopeClinicalDataForAi } from '@/src/core/utils/ai-clinical-scope.utils
 import { ALL_DATA_FILTERS, ALL_DATA_SELECTION } from '@/src/shared/constants/data-selection.constants'
 
 jest.mock('@/src/infrastructure/fhir/client/fhir-client.service')
-jest.mock('@/src/application/telemetry/usage-analytics', () => ({ trackEvent: jest.fn() }))
 
 const entries = ['a', 'b'].flatMap(label => [
   { fullUrl: `urn:uuid:encounter-${label}`, resource: { resourceType: 'Encounter', id: 'same-visit', status: 'finished', period: { start: '2026-10-01' }, type: [{ text: `Visit ${label}` }] } },

@@ -58,10 +58,8 @@ const isFastLaneRequest = (messages: Array<{ content: string }>) => {
     !contract.includes('<<<MEDIPRISMA_MODULE:problems>>>')
 }
 
-let mockIdentifySummaryRun: jest.Mock | undefined
 const runGeneration = (contextLimit: number, signal?: AbortSignal) => async () => {
   mockResult = await mockSlotOptions.run({
-    identifySummaryRun: mockIdentifySummaryRun,
     operationKey: SLOT,
     modelId: 'gpt-nano-2',
     requestedModelId: 'gpt-nano-2',
@@ -104,7 +102,7 @@ beforeEach(() => {
   medicalSummaryStore.setState({ byKey: {}, running: { [SLOT]: true } } as any)
 })
 
-afterEach(() => { mockIdentifySummaryRun = undefined; jest.restoreAllMocks() })
+afterEach(() => { jest.restoreAllMocks() })
 
 test('aborted real narrative producers reject late overview and problem callbacks', async () => {
   const controller = new AbortController()
@@ -128,8 +126,7 @@ test('aborted real narrative producers reject late overview and problem callback
   expect(mockStream).toHaveBeenCalledTimes(2)
 })
 
-test('the run names the operation with the same random ID every attempt sends', async () => {
-  mockIdentifySummaryRun = jest.fn()
+test('every attempt of one run carries the same random ID', async () => {
   mockStream.mockImplementation(async (messages: any[], options: any) => {
     const block = isFastLaneRequest(messages) ? OVERVIEW_BLOCK : FULL_BLOCKS
     options.onChunk(block)
@@ -137,12 +134,10 @@ test('the run names the operation with the same random ID every attempt sends', 
   })
   const { result } = renderHook(() => useMedicalSummary())
   await act(async () => { await result.current.generate() })
-  expect(mockIdentifySummaryRun).toHaveBeenCalledTimes(1)
-  const runId = mockIdentifySummaryRun.mock.calls[0][0]
+  const sent = mockStream.mock.calls.map(([, options]) => options.summaryDiagnostics)
+  const runId = sent[0].runId
   expect(runId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
   expect(runId).not.toContain(SLOT)
-  // The v7 attempt events are built from what each stream call receives.
-  const sent = mockStream.mock.calls.map(([, options]) => options.summaryDiagnostics)
   expect(sent.length).toBeGreaterThanOrEqual(2)
   expect(sent.map((d) => d.runId)).toEqual(sent.map(() => runId))
 })

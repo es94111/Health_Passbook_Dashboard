@@ -16,15 +16,16 @@ const ALLOWED_TAGS = [
   'table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td', 'caption', 'colgroup', 'col',
   'ul', 'ol', 'li', 'dl', 'dt', 'dd',
   'b', 'i', 'em', 'strong', 'small', 'sub', 'sup', 'u', 's',
-  'a', 'img', 'blockquote', 'pre', 'code',
+  'a', 'blockquote', 'pre', 'code',
 ]
 
-// Safe presentational attributes only. `href` / `src` are kept for anchors
-// and images but DOMPurify's URL filter strips javascript:/data: schemes.
+// Safe presentational attributes only. `href` is kept for anchors; DOMPurify's
+// URL filter strips javascript: schemes. Images are not allowed: loading one
+// tells its host who opened the document and when.
 const ALLOWED_ATTR = [
   'class', 'id', 'lang', 'dir', 'title',
   'href', 'target', 'rel',
-  'src', 'alt', 'width', 'height',
+  'width', 'height',
   'colspan', 'rowspan', 'scope',
   // `style` intentionally omitted — FHIR Narrative shouldn't ship colours/
   // sizes that override the host app's design system.

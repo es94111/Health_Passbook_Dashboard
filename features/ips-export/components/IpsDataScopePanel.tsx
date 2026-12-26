@@ -186,7 +186,7 @@ export function IpsDataScopePanel({ bundle, curatedData }: IpsDataScopePanelProp
           const hasNarrativeRows = included && count > 0 && !!narrative
           const isExpanded = expandedNarratives.has(sec.loinc)
           const truncated = hasNarrativeRows
-            ? truncateNarrativeRows(DOMPurify.sanitize(narrative), isExpanded ? Number.POSITIVE_INFINITY : NARRATIVE_PREVIEW_MAX_ROWS)
+            ? truncateNarrativeRows(DOMPurify.sanitize(narrative, { FORBID_TAGS: ['img', 'style', 'svg', 'video', 'audio', 'picture', 'source', 'input'], FORBID_ATTR: ['style', 'background'] }), isExpanded ? Number.POSITIVE_INFINITY : NARRATIVE_PREVIEW_MAX_ROWS)
             : null
           const isTruncatable = !!truncated && truncated.totalRows > NARRATIVE_PREVIEW_MAX_ROWS
           return (

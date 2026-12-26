@@ -119,4 +119,10 @@ describe('hasNarrativeContent', () => {
       hasNarrativeContent('<div><table><tr><td>x</td></tr></table></div>'),
     ).toBe(true)
   })
+
+  it('drops images, so opening a document contacts no other host', () => {
+    const html = sanitizeNarrative('<div>結果<img src="https://tracker.example/x.png" alt="x"/></div>')
+    expect(html).toContain('結果')
+    expect(html).not.toMatch(/img|tracker/)
+  })
 })

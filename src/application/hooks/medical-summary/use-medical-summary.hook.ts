@@ -89,10 +89,8 @@ import {
   streamWithCardProgressTimeout,
 } from './card-progress-timeout'
 import { runWithContextWindowRetry } from '@/src/application/hooks/ai-generation/context-window-retry'
-import { measureSummaryCardOutcomes } from './summary-result-measurement'
 import { toTraditionalChinese } from '@/src/core/utils/zh-hant-normalize.utils'
-import type { AiRunMetrics } from '@/src/application/hooks/ai-generation/run-generation-job'
-import { nowMs } from '@/src/application/telemetry/ai-outcome'
+import { nowMs } from '@/src/application/utils/ai-outcome'
 
 export { useSummaryPrefsStore } from '@/src/application/stores/medical-summary-prefs.store'
 
@@ -266,7 +264,6 @@ export function useMedicalSummary(): UseMedicalSummaryReturn {
   }>())
   // Measurements only the producer can take, read back by the shared slot
   // engine when it reports the `ai_result` reliability event.
-  const runMetricsRef = useRef(new Map<string, AiRunMetrics>())
 
   const loadCached = useCallback(async (slotKey: string) => (
     loadEncryptedCache<MedicalSummaryResult>(
@@ -292,8 +289,6 @@ export function useMedicalSummary(): UseMedicalSummaryReturn {
       useAiExecutionDiagnosticsStore.getState().clearOperationFeature(ctx.operationKey, 'medical-summary')
     }
     useAiExecutionDiagnosticsStore.getState().beginSummaryRun(ctx.operationKey, diagnosticRunId)
-    ctx.identifySummaryRun?.(diagnosticRunId)
-    runMetricsRef.current.delete(ctx.operationKey)
     const initialExecution = () => createModelExecution(ctx.requestedModelId ?? ctx.modelId, ctx.modelId, ctx.modelName)
     // Provenance fallback for cards no lane managed to attribute. Each lane
     // keeps its OWN live execution: two concurrent streams must not overwrite
@@ -459,7 +454,6 @@ export function useMedicalSummary(): UseMedicalSummaryReturn {
       clinicalContext: request.clinicalContext,
       contextLimit: ctx.contextLimit,
       modelId: ctx.modelId,
-      allowProviderRetry: ctx.modelId !== 'gpt-6-luna',
       modelName: ctx.modelName,
       locale: ctx.locale,
       buildRequest: (fittedClinicalContext) => {
@@ -487,12 +481,7 @@ export function useMedicalSummary(): UseMedicalSummaryReturn {
             signal,
             ...(isCustomEndpoint
               ? { temperature: 0, reasoningEffort: 'low' as const }
-              // Unset, the intranet Luna reasons at medium: the first card
-              // took 40-72 s and the run could time out. Low kept the same
-              // cards and problem list in 11-14 s (2026-11-11, demo patient).
-              : ctx.modelId === 'gpt-6-luna'
-                ? { reasoningEffort: 'low' as const }
-                : {}),
+              : {}),
             ...(request.hiddenReasoning ? { hiddenReasoning: request.hiddenReasoning } : {}),
             onChunk: streamChunk,
           })
@@ -526,7 +515,6 @@ export function useMedicalSummary(): UseMedicalSummaryReturn {
       delete progressiveCardErrors[card.id]
       if (firstCardMs === undefined) {
         firstCardMs = Math.round(nowMs() - runStartedAt)
-        runMetricsRef.current.set(ctx.operationKey, { firstCardMs })
       }
       publishProgress()
     }
@@ -697,7 +685,6 @@ export function useMedicalSummary(): UseMedicalSummaryReturn {
       }
 
       await runAttempt(1, laneCards)
-      if (ctx.modelId === 'gpt-6-luna') return outcomes
       // Retry every remaining failed card in ONE progressively smaller batch.
       // Successful cards remain visible and are never regenerated. Attempts are
       // capped at three total calls per lane (initial + two combined retries).
@@ -875,7 +862,7 @@ export function useMedicalSummary(): UseMedicalSummaryReturn {
         try {
           reply = await requestOnce()
         } catch (error) {
-          if (ctx.modelId === 'gpt-6-luna' || !isRetryableReportsError(error)) throw error
+          if (!isRetryableReportsError(error)) throw error
           // One re-send for a failed request; a rate limit is usually gone a
           // moment later.
           if (process.env.NODE_ENV !== 'production') {
@@ -960,11 +947,6 @@ export function useMedicalSummary(): UseMedicalSummaryReturn {
       },
     )
     const generatedAt = Date.now()
-    // One outcome per target card, across both lanes; a card whose lane never
-    // reported counts as a parse failure, matching cardErrors above.
-    ctx.measureResult?.(measureSummaryCardOutcomes(targetCards.map((card) => (
-      settledByCard.get(card.id) ?? { status: 'fulfilled' as const, value: { error: 'PARSE_FAILED' as const } }
-    ))))
     return {
       ...finalized,
       safety: aggregate.safety
@@ -975,11 +957,6 @@ export function useMedicalSummary(): UseMedicalSummaryReturn {
       generation: generation(generatedAt),
     }
   }, [])
-
-  const readRunMetrics = useCallback(
-    (slotKey: string): AiRunMetrics | undefined => runMetricsRef.current.get(slotKey),
-    [],
-  )
 
   const progressiveState = useProgressiveImportStore(state => state.current)
   const progressive = progressiveState?.importId === LocalBundleService.getActiveImportId() ? progressiveState : null
@@ -1035,9 +1012,6 @@ export function useMedicalSummary(): UseMedicalSummaryReturn {
   }, [run, progressive])
 
   const slot = useAiSlotGeneration<MedicalSummaryResult>({
-    // Summary and the safety scan are produced by ONE generation job, so the
-    // reliability event is reported once, as `summary`.
-    analyticsSurface: 'summary',
     preserveAcrossContinuation: true,
     defaultModelId: MEDICAL_SUMMARY_MODEL_ID,
     selectedModelId: modelId,
@@ -1051,7 +1025,6 @@ export function useMedicalSummary(): UseMedicalSummaryReturn {
     cacheMaxAgeMs: SUMMARY_CACHE_MAX_AGE_MS,
     loadCached,
     run: runAndCapture,
-    readRunMetrics,
     resultModelId: medicalSummaryResultModelId,
     retainResultOnModelChange: true,
     blockUnavailableSelectedModel: true,

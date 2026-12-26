@@ -1,6 +1,7 @@
 import type { PoolClient } from 'pg'
-import { getAppUser, isSameOriginWrite, type AppUser } from '@/src/server/auth'
+import { getAppUser, isAppOwner, isSameOriginWrite, type AppUser } from '@/src/server/auth'
 import { withDatabaseTransaction } from '@/src/server/database'
+import { isDataKeyConfigured, loadDataKey, seal, unseal } from '@/src/server/encryption'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -9,7 +10,8 @@ const MAX_REQUEST_BYTES = 2_000_000
 const MAX_QUERY_RESULTS = 500
 const MAX_QUERY_SCAN = 20_000
 const TEMPLATE_IMPORTS = 'chatTemplateImports'
-const ADMIN_EMAIL = 'voho0000@gmail.com'
+const CHAT_COLLECTION = /^users\/[^/]+\/chats$/
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 const jsonHeaders = { 'cache-control': 'no-store' }
 
 type JsonRecord = Record<string, unknown>
@@ -50,10 +52,18 @@ function collectionPath(path: unknown): string {
 function isRecord(value: unknown): value is JsonRecord {
   return !!value && typeof value === 'object' && !Array.isArray(value)
 }
+/** Field paths are split on ".", so a key naming the prototype chain could change every object in the server. */
+function hasUnsafeKey(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(hasUnsafeKey)
+  if (!isRecord(value)) return false
+  return Object.entries(value).some(([key, nested]) =>
+    key.split('.').some(part => UNSAFE_KEYS.has(part)) || hasUnsafeKey(nested))
+}
 function parseWrite(value: unknown): WriteOperation {
   if (!isRecord(value) || !['set', 'update', 'delete'].includes(String(value.kind))) fail(400, 'Invalid write')
   const parsed = documentPath(value.path)
   if (value.kind !== 'delete' && !isRecord(value.data)) fail(400, 'Invalid write data')
+  if (value.kind !== 'delete' && hasUnsafeKey(value.data)) fail(400, 'Invalid write data')
   return {
     kind: value.kind as WriteKind,
     path: parsed.parts.join('/'),
@@ -77,6 +87,27 @@ async function parseBody(request: Request): Promise<JsonRecord> {
   }
 }
 
+/** Conversations quote the medical record, so they are stored encrypted. */
+async function encodeData(collectionPath: string, id: string, data: JsonRecord): Promise<JsonRecord> {
+  if (!CHAT_COLLECTION.test(collectionPath)) return data
+  const sealed = seal(await loadDataKey(), ['app-document', collectionPath, id], Buffer.from(JSON.stringify(data)))
+  return { __encrypted: sealed.toString('base64') }
+}
+async function decodeData(client: PoolClient, collectionPath: string, id: string, stored: JsonRecord): Promise<JsonRecord> {
+  if (!CHAT_COLLECTION.test(collectionPath)) return stored
+  if (typeof stored.__encrypted === 'string') {
+    const data = unseal(await loadDataKey(), ['app-document', collectionPath, id], Buffer.from(stored.__encrypted, 'base64'))
+    return JSON.parse(data.toString('utf8')) as JsonRecord
+  }
+  if (!isDataKeyConfigured()) return stored
+  // Saved before encryption was added: replace the plaintext the first time it is read.
+  await client.query(
+    'UPDATE app_documents SET data = $3::jsonb WHERE collection_path = $1 AND document_id = $2 AND data = $4::jsonb',
+    [collectionPath, id, JSON.stringify(await encodeData(collectionPath, id, stored)), JSON.stringify(stored)],
+  )
+  return stored
+}
+
 async function readStored(client: PoolClient, path: string, lock = false): Promise<StoredDocument | null> {
   const parsed = documentPath(path)
   const result = await client.query<{ data: JsonRecord; revision: string | number }>(
@@ -84,7 +115,9 @@ async function readStored(client: PoolClient, path: string, lock = false): Promi
     [parsed.collectionPath, parsed.id],
   )
   const row = result.rows[0]
-  return row ? { path, id: parsed.id, data: row.data, revision: Number(row.revision) } : null
+  if (!row) return null
+  const data = await decodeData(client, parsed.collectionPath, parsed.id, row.data)
+  return { path, id: parsed.id, data, revision: Number(row.revision) }
 }
 
 async function readOwner(client: PoolClient, requestId: string): Promise<JsonRecord | null> {
@@ -116,7 +149,7 @@ async function actorFor(client: PoolClient, user: AppUser | null): Promise<Actor
   }
   return {
     user,
-    admin: user?.emailVerified === true && user.email?.toLowerCase() === ADMIN_EMAIL,
+    admin: isAppOwner(user),
     memberships,
   }
 }
@@ -154,7 +187,6 @@ async function readable(client: PoolClient, actor: Actor, path: string, data: Js
     const manifest = await readStored(client, `templateBodies/${parts[1]}`)
     return !!manifest && readable(client, actor, manifest.path, manifest.data)
   }
-  if (root === 'labDataReports' || root === 'labReports') return actor.admin
   return false
 }
 
@@ -201,6 +233,8 @@ function isConstraint(value: unknown): value is JsonRecord {
 }
 async function queryDocuments(client: PoolClient, actor: Actor, rawPath: unknown, rawConstraints: unknown): Promise<StoredDocument[]> {
   const path = collectionPath(rawPath)
+  // Refuse before reading, so another account's conversations are never decrypted.
+  if (path.startsWith('users/') && path.split('/')[1] !== actor.user?.uid) return []
   if (!Array.isArray(rawConstraints) || rawConstraints.length > 20 || !rawConstraints.every(isConstraint)) fail(400, 'Invalid query')
   const constraints = rawConstraints as JsonRecord[]
   const filters = constraints.filter(item => item.type === 'where')
@@ -215,7 +249,11 @@ async function queryDocuments(client: PoolClient, actor: Actor, rawPath: unknown
     'SELECT document_id, data, revision FROM app_documents WHERE collection_path = $1 ORDER BY document_id LIMIT $2',
     [path, MAX_QUERY_SCAN],
   )
-  let documents = result.rows.map(row => ({ path: `${path}/${row.document_id}`, id: row.document_id, data: row.data, revision: Number(row.revision) }))
+  let documents: StoredDocument[] = []
+  for (const row of result.rows) {
+    const data = await decodeData(client, path, row.document_id, row.data)
+    documents.push({ path: `${path}/${row.document_id}`, id: row.document_id, data, revision: Number(row.revision) })
+  }
   documents = documents.filter(document => filters.every(filter => matchesWhere(document.data, filter)))
   const cursor = cursors[0]
   if (cursor && typeof cursor.id === 'string') {
@@ -244,7 +282,7 @@ function mergeObject(base: JsonRecord, patch: JsonRecord): JsonRecord {
       const keys = key.split('.')
       let target = result
       for (const part of keys.slice(0, -1)) {
-        if (!isRecord(target[part])) target[part] = {}
+        if (!Object.hasOwn(target, part) || !isRecord(target[part])) target[part] = {}
         target = target[part] as JsonRecord
       }
       setValue(target, keys.at(-1)!, value)
@@ -305,11 +343,12 @@ async function canWrite(
   transaction: boolean,
 ): Promise<boolean> {
   const { parts } = documentPath(operation.path)
-  if (actor.admin) return true
   if (!actor.user) return false
+  // Before the administrator rule: these internal records stay internal for everyone.
   if (parts[0] === 'users') {
     return parts[1] === actor.user.uid && parts[2] !== 'memberships' && parts[2] !== 'usage' && parts[2] !== TEMPLATE_IMPORTS
   }
+  if (actor.admin) return true
   if (parts[0] === 'sharedPrompts' && parts.length === 2) {
     if (operation.kind === 'set' && !current) return next?.authorId === actor.user.uid && !next.tenantId
     if (!current || current.authorId !== actor.user.uid || current.tenantId) return false
@@ -441,7 +480,7 @@ async function applyWrites(
         `INSERT INTO app_documents (collection_path, document_id, data, revision, updated_at)
          VALUES ($1, $2, $3::jsonb, 1, NOW())
          ON CONFLICT (collection_path, document_id) ${conflict}`,
-        [parsed.collectionPath, parsed.id, JSON.stringify(next)],
+        [parsed.collectionPath, parsed.id, JSON.stringify(await encodeData(parsed.collectionPath, parsed.id, next))],
       )
     }
   }

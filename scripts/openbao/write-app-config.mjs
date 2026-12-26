@@ -32,7 +32,6 @@ export function buildAppConfig(env = process.env) {
       storageBucket: pick('FIREBASE_STORAGE_BUCKET', 'NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET'),
       messagingSenderId: pick('FIREBASE_MESSAGING_SENDER_ID', 'NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID'),
       appId: pick('FIREBASE_APP_ID', 'NEXT_PUBLIC_FIREBASE_APP_ID'),
-      measurementId: pick('FIREBASE_MEASUREMENT_ID', 'NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID'),
       appCheckSiteKey: pick('FIREBASE_APPCHECK_SITE_KEY', 'NEXT_PUBLIC_APPCHECK_RECAPTCHA_SITE_KEY'),
     },
     aiSelf: {

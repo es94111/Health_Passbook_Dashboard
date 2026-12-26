@@ -48,7 +48,6 @@ import {
   resolveCumulativeCategoryOrder,
 } from "../utils/cumulative-order.utils"
 import type { TrendWindow } from "../utils/trend-time-scale"
-import { LabDataReportButton } from "@/features/lab-data-report"
 
 interface CumulativeLabReportProps {
   observations: any[]
@@ -63,11 +62,6 @@ interface CumulativeLabReportProps {
    *  omitted the component falls back to its own internal state. */
   activeCategoryId?: string
   onCategoryChange?: (id: string) => void
-  /** The category actually rendered — the parent-controlled id when it is
-   *  usable, otherwise this component's own fallback. Reported separately from
-   *  `onCategoryChange` (which is the user's explicit pick) so a consumer can
-   *  observe the resolved default without being told a selection was made. */
-  onActiveCategoryResolved?: (id: string) => void
   /** Canonical test key to horizontally reveal (e.g. CRP) after navigation. */
   focusAnalyteKey?: string
   /** Collection date whose analyte cell should be highlighted. */
@@ -85,7 +79,6 @@ export const CumulativeLabReport = memo(function CumulativeLabReport({
   fullHeight = false,
   activeCategoryId,
   onCategoryChange,
-  onActiveCategoryResolved,
   focusAnalyteKey,
   focusDate,
   focusNonce,
@@ -211,13 +204,6 @@ export const CumulativeLabReport = memo(function CumulativeLabReport({
     ? activeCategoryId
     : internalActiveId
   const activeIsMicrobiology = !isStacked && activeId === 'microbio'
-  // Tell the parent which category is on screen, including the fallback it
-  // never chose. Effect (not render) so the parent's setState is committed
-  // outside this component's render pass. In 直式 the stacked view reports its
-  // own scrollspy position through the same channel.
-  useEffect(() => {
-    if (!isStacked && activeId) onActiveCategoryResolved?.(activeId)
-  }, [activeId, isStacked, onActiveCategoryResolved])
   // A category's table remains mounted after the first visit. New categories
   // select immediately and show a compact preparation state for one paint,
   // keeping a large table mount out of the pointer/keyboard event itself.
@@ -349,15 +335,6 @@ export const CumulativeLabReport = memo(function CumulativeLabReport({
     setCategoryOrder(next)
   }, [availableIds, persistedOrder, setCategoryOrder])
 
-  // One 回報 for the whole report: it sends every lab panel, and the
-  // clinician may tick which panels look wrong (chips in this order).
-  const reportPanels = useMemo(
-    () => nonEmpty
-      .filter((pivot) => pivot.dates.length > 0)
-      .map((pivot) => ({ id: pivot.category.id, label: categoryLabels[pivot.category.id] || pivot.category.id })),
-    [categoryLabels, nonEmpty],
-  )
-
   const stackedEntries = useMemo(
     () => nonEmpty.map((pivot) => ({
       pivot,
@@ -427,17 +404,10 @@ export const CumulativeLabReport = memo(function CumulativeLabReport({
         <div className="col-start-2 flex items-center gap-2 justify-self-end @min-[390px]:col-start-3">
           {layoutToggle}
           {nameModeControl ?? <ReportNameModeSwitch responsiveLabels />}
-          {reportPanels.length > 0 && (
-            <LabDataReportButton
-              panels={reportPanels}
-              observations={observations}
-              nameMode={nameMode}
-            />
-          )}
         </div>
       </div>
       {/* The range options measure ~410px, beside a 220px finder and the
-          回報 + layout + naming controls (~370px): only a wide panel
+          layout + naming controls (~370px): only a wide panel
           (≥1040px, e.g. fullscreen) fits them in the utility row. Everything
           narrower gets its own scrollable pill row directly under it. */}
       {isStacked && (
@@ -463,7 +433,6 @@ export const CumulativeLabReport = memo(function CumulativeLabReport({
             onMove={moveCategory}
             onResetOrder={resetCategoryOrder}
             canResetOrder={persistedOrder !== null}
-            onActiveCategoryChange={onActiveCategoryResolved}
             onCategoryChange={onCategoryChange}
           />
         </div>

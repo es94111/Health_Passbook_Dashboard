@@ -22,7 +22,6 @@ import {
 } from '@/components/ui/dialog'
 import { useLanguage } from '@/src/application/providers/language.provider'
 import { useCopyToClipboard } from '@/src/shared/hooks/use-copy-to-clipboard'
-import { trackEvent } from '@/src/application/telemetry/usage-analytics'
 import type { MedCopyFormat } from '@/src/application/stores/outpatient-prefs.store'
 import { useMedicationCopy, type MedicationCopyApi } from '../hooks/useMedicationCopy'
 import { useMedCopyFormatEditor } from '../hooks/useMedCopyFormatEditor'
@@ -33,7 +32,7 @@ import {
 } from '../utils/medication-copy-text'
 import { MedCopyFallbackDialog } from './MedCopyFallbackDialog'
 
-/** Where the copy was made, for usage analytics. */
+/** Where the copy was made; each surface keeps its own notice. */
 export type MedCopySurface = 'overview_meds' | 'meds_tab'
 
 /** Long enough to read two lines and reach a button; hovering pauses it. */
@@ -108,8 +107,6 @@ export function useMedCopyActions(
       setFallback({ sources, text: result.text })
       return
     }
-    // Usage analytics: which surface's copy was used. Never the text.
-    trackEvent('handoff_copy', { mode: surface })
     setReceipt({
       sources,
       text: result.text,
@@ -159,7 +156,7 @@ export function useMedCopyActions(
         }
         : undefined,
     })
-  }, [api, copy, locale, sources, strings, surface, toastId])
+  }, [api, copy, locale, sources, strings, toastId])
 
   return {
     api,

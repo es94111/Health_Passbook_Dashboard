@@ -16,6 +16,12 @@ export interface AppUser {
   emailVerified: boolean
 }
 
+/** The one Google account this deployment serves. Without APP_OWNER_EMAIL nobody can sign in. */
+export function isAppOwner(user: Pick<AppUser, 'email' | 'emailVerified'> | null): boolean {
+  const owner = process.env.APP_OWNER_EMAIL?.trim().toLowerCase()
+  return Boolean(owner && user?.emailVerified && user.email?.toLowerCase() === owner)
+}
+
 interface OAuthTransaction {
   state: string
   nonce: string
@@ -164,6 +170,7 @@ export async function completeGoogleOAuth(request: Request): Promise<Response> {
     if (!claims || typeof claims.sub !== 'string' || typeof claims.email !== 'string' || claims.email_verified !== true) {
       throw new Error('Google did not return a verified account')
     }
+    if (!isAppOwner({ email: claims.email, emailVerified: true })) throw new Error('This account is not allowed')
 
     const token = await createAppSession({
       uid: claims.sub,
@@ -238,15 +245,17 @@ export async function getAppUser(request: Request): Promise<AppUser | null> {
      WHERE s.token_hash = $1 AND s.expires_at > NOW()`,
     [tokenHash(token)],
   )
-  const user = result.rows[0]
-  if (!user) return null
-  return {
-    uid: user.uid,
-    email: user.email,
-    displayName: user.display_name,
-    photoURL: user.photo_url,
-    emailVerified: user.email_verified === true,
+  const row = result.rows[0]
+  if (!row) return null
+  const user: AppUser = {
+    uid: row.uid,
+    email: row.email,
+    displayName: row.display_name,
+    photoURL: row.photo_url,
+    emailVerified: row.email_verified === true,
   }
+  // Sessions issued before the owner was set, or for a previous owner, stop working here.
+  return isAppOwner(user) ? user : null
 }
 
 export async function destroyAppSession(request: Request): Promise<void> {

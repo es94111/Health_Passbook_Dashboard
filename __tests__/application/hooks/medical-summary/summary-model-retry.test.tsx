@@ -6,20 +6,17 @@ import { createModelExecution, reportModelExecution, modelExecutionFallback } fr
 import { useAiExecutionDiagnosticsStore } from '@/src/application/stores/ai-execution-diagnostics.store'
 import { useSummaryPrefsStore } from '@/src/application/stores/medical-summary-prefs.store'
 import { useMedcloudLaunchStore } from '@/src/application/launch/medcloud-launch.store'
-import { VGTPE_TVGHBRAIN_LOGICAL_MODEL_ID } from '@/src/application/launch/medcloud-launch-context'
 import { MEDICAL_SUMMARY_CARD_REGISTRY } from '@/src/core/use-cases/medical-summary/medical-summary-card-registry'
 
 let mockSlotOptions: any
 let mockResult: any
 const mockStream = jest.fn()
-const mockMeasureResult = jest.fn()
-const mockIdentifySummaryRun = jest.fn()
 const mockGenerate = async () => {
   mockResult = await mockSlotOptions.run({
     operationKey: 'audit-slot', modelId: 'gemini-3.8-flash', requestedModelId: 'gemini-3.8-flash',
     modelName: 'Gemini 3.8 Flash', locale: 'zh-TW', audience: 'medical',
     clinicalContext: 'synthetic data', catalog: [], piiLiterals: [], contextLimit: 10000,
-    ai: { stream: mockStream }, measureResult: mockMeasureResult, identifySummaryRun: mockIdentifySummaryRun,
+    ai: { stream: mockStream },
   })
 }
 
@@ -61,8 +58,6 @@ jest.mock('@/src/application/hooks/ai-generation/context-window-retry', () => ({
 }))
 
 beforeEach(() => {
-  mockMeasureResult.mockClear()
-  mockIdentifySummaryRun.mockClear()
   mockResult = undefined
   mockStream.mockReset()
   useMedcloudLaunchStore.getState().clear()
@@ -82,10 +77,6 @@ test.each([false, true])('reports final card failures after internal retries, pr
   const { result } = renderHook(() => useMedicalSummary())
   await act(async () => result.current.generate())
   expect(mockStream).toHaveBeenCalledTimes(3)
-  expect(mockMeasureResult).toHaveBeenCalledTimes(1)
-  expect(mockMeasureResult).toHaveBeenCalledWith({
-    outcome: 'parse_failed', summaryCards: { succeeded: partial ? 1 : 0, failed: partial ? 1 : 2 },
-  })
   expect(mockResult.cardErrors.safety).toBe('PARSE_FAILED')
   if (partial) {
     expect(mockResult.overview).toBe('NEW_OVERVIEW_CARD')
@@ -97,11 +88,11 @@ test('a manual summary model choice immediately releases the Medcloud override',
   act(() => {
     useSummaryPrefsStore.setState({ modelId: 'gpt-5.4-nano' })
     useMedcloudLaunchStore.getState().setRuntimeModelId(
-      VGTPE_TVGHBRAIN_LOGICAL_MODEL_ID,
+      'openai-compatible-custom:launch-profile',
     )
   })
   const { result } = renderHook(() => useMedicalSummary())
-  expect(result.current.model).toBe(VGTPE_TVGHBRAIN_LOGICAL_MODEL_ID)
+  expect(result.current.model).toBe('openai-compatible-custom:launch-profile')
 
   act(() => result.current.setModel('gemini-3.1-flash-lite'))
 
@@ -165,7 +156,6 @@ test('a module retry names its operation with the earlier run ID its attempts co
   } as any } })
   const { result } = renderHook(() => useMedicalSummary())
   await act(async () => result.current.retryFailedModules())
-  expect(mockIdentifySummaryRun.mock.calls).toEqual([[PRIOR]])
   const sent = mockStream.mock.calls.map(([, options]) => options.summaryDiagnostics)
   expect(sent.length).toBeGreaterThan(0)
   expect(sent.every((d) => d.runId === PRIOR && d.attempt > 3)).toBe(true)
@@ -191,8 +181,4 @@ test('retrying a failed safety card preserves successful summary cards', async (
   })
   expect(mockResult.cardErrors).toBeUndefined()
   expect(mockResult.completedCardIds).toEqual(expect.arrayContaining(['problems', 'safety']))
-  expect(mockMeasureResult).toHaveBeenCalledTimes(1)
-  expect(mockMeasureResult).toHaveBeenCalledWith({
-    outcome: 'ok', summaryCards: { succeeded: 1, failed: 0 },
-  })
 })

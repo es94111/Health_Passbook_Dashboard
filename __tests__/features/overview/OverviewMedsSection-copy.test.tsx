@@ -29,10 +29,6 @@ jest.mock('@/src/application/providers/right-panel.provider', () => ({
 jest.mock('@/src/shared/hooks/use-now.hook', () => ({
   useNow: () => Date.parse('2026-10-03T09:00:00+08:00'),
 }))
-const mockTrack = jest.fn()
-jest.mock('@/src/application/telemetry/usage-analytics', () => ({
-  trackEvent: (...args: unknown[]) => mockTrack(...args),
-}))
 jest.mock('sonner', () => ({ toast: { success: jest.fn(), dismiss: jest.fn() } }))
 
 interface ToastButton { label: string; onClick: () => void }
@@ -105,7 +101,6 @@ describe('OverviewMedsSection — 複製現在用藥', () => {
   beforeEach(() => {
     mockAudience = 'medical'
     useOutpatientPrefsStore.setState({ byUser: {} })
-    mockTrack.mockReset()
     toastSuccess.mockReset()
     writeText = jest.fn().mockResolvedValue(undefined)
     Object.assign(navigator, { clipboard: { writeText } })
@@ -129,7 +124,6 @@ describe('OverviewMedsSection — 複製現在用藥', () => {
     // A notice, not a banner to close: it times out, and the card holds none.
     expect(notice.duration).toBeGreaterThan(0)
     expect(card().queryByRole('status')).toBeNull()
-    expect(mockTrack).toHaveBeenCalledWith('handoff_copy', { mode: 'overview_meds' })
   })
 
   it('看複製內容 shows the whole copied text at once', async () => {
@@ -193,7 +187,6 @@ describe('OverviewMedsSection — 複製現在用藥', () => {
     const area = await screen.findByRole('textbox', { name: '要複製的用藥內容' })
     expect((area as HTMLTextAreaElement).value).toContain('- Amlodipine 1 tab QD')
     expect(toastSuccess).not.toHaveBeenCalled()
-    expect(mockTrack).not.toHaveBeenCalled()
   })
 
   it('closes the hand-copy text when the list changes under it', async () => {

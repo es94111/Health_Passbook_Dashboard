@@ -13,7 +13,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { LocalBundleService } from '@/src/infrastructure/fhir/services/local-bundle.service'
-import { shouldUseLocalBundle } from '@/src/infrastructure/fhir/client/fhir-client.service'
+import { hasSmartContext, shouldUseLocalBundle } from '@/src/infrastructure/fhir/client/fhir-client.service'
 import {
   purgeAiResultCaches,
   purgeExpiredAiResultCaches,
@@ -29,7 +29,6 @@ import type { ClinicalSourceMetadata } from '@/src/core/entities/clinical-data.e
 import { prepareLocalImportFile } from '../services/local-import-file.service'
 import { ProgressiveImportError } from '../services/progressive-import-transaction'
 import { persistSummaryVersions } from '@/src/application/hooks/medical-summary/summary-versions.store'
-import { reportHospitalCapture } from '@/src/infrastructure/telemetry/hospital-capture'
 
 export interface ImportBundleOptions {
   signal?: AbortSignal
@@ -54,6 +53,10 @@ export interface UseImportBundleReturn {
   error: string | null
   hasBundle: boolean
   bundleIsActive: boolean
+}
+
+export function canOpenArchivedRecord(): boolean {
+  return !hasSmartContext()
 }
 
 export function useImportBundle(): UseImportBundleReturn {
@@ -184,7 +187,6 @@ export function useImportBundle(): UseImportBundleReturn {
         await persistBundle(prepared.bundle, prepared.originalFhir, prepared.sourceMetadata, patientProfile,
           options?.signal, assertExpectedImport, options?.onCommitted,
           Boolean(options?.progressiveRunId && options.expectedImportId))
-        reportHospitalCapture(prepared.bundle, options?.progressiveStage, options?.progressiveReason)
       })
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to parse bundle'

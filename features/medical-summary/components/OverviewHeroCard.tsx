@@ -7,7 +7,6 @@ import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { useCopyToClipboard } from "@/src/shared/hooks/use-copy-to-clipboard"
-import { trackEvent } from "@/src/application/telemetry/usage-analytics"
 import type { MedicalSummaryResult } from "@/src/core/entities/medical-summary.entity"
 import { useOptionalLanguage } from "@/src/application/providers/language.provider"
 import { localizeDemoDisplayText } from "@/src/shared/utils/demo-display"
@@ -50,8 +49,6 @@ export function OverviewHeroCard({
       toast.error(copyFailedLabel)
       return
     }
-    // Usage analytics: that the hero block was copied, never what was in it.
-    trackEvent('summary_copy', { block: 'hero' })
   }
 
   return (
